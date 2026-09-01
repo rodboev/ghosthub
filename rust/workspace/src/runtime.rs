@@ -14,9 +14,9 @@ use crate::{
     SettingsState, SharedCommandRunner, SshExecutable, SuppressedHerdrPresentation, Weak,
     WorkspaceContent, WorkspaceError, WslConfig, WslDiscovery, WslExecutable, ZellijInventory,
     ZellijSessionName, apply_herdr_inventory, apply_zellij_inventory, current_remote_context,
-    refreshed_session_name, remote_snapshot_authority_matches, resolve_remote_herdr_attach_target,
-    resolve_remote_zellij_attach_target, validate_herdr_launch_precondition,
-    worktree_tmux_presentation_key,
+    kwt_tmux_presentation_key, refreshed_session_name, remote_snapshot_authority_matches,
+    resolve_remote_herdr_attach_target, resolve_remote_zellij_attach_target,
+    validate_herdr_launch_precondition,
 };
 pub(crate) fn equivalent_tmux_presentation_key(
     runtime: &Runtime,
@@ -30,7 +30,7 @@ pub(crate) fn equivalent_tmux_presentation_key(
         published.value.snapshot.endpoint() == &request.endpoint
             && published.value.snapshot.runtime() == &request.runtime
     })?;
-    worktree_tmux_presentation_key(request, &host.value.snapshot)
+    kwt_tmux_presentation_key(request, &host.value.snapshot)
 }
 
 /// Process-wide state: host connections, inventory discovery and

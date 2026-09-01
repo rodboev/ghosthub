@@ -2648,7 +2648,7 @@ impl AttachRequest {
     }
 }
 
-fn normalize_attached_worktree_target(
+fn normalize_attached_kwt_target(
     active: &mut ActiveAttachment<AttachRequest>,
     snapshot: &HostSnapshot,
     attached_name: &str,
@@ -2656,6 +2656,9 @@ fn normalize_attached_worktree_target(
     if !matches!(
         active.request.target,
         AttachTarget::Worktree {
+            tmux_socket_name: None,
+            ..
+        } | AttachTarget::DirectoryWorkspace {
             tmux_socket_name: None,
             ..
         }
@@ -2680,12 +2683,17 @@ fn normalize_attached_worktree_target(
     true
 }
 
-fn worktree_tmux_presentation_key(
+fn kwt_tmux_presentation_key(
     request: &AttachRequest,
     snapshot: &HostSnapshot,
 ) -> Option<PresentationKey> {
     let identity = match &request.target {
         AttachTarget::Worktree {
+            session_name,
+            tmux_socket_name: None,
+            ..
+        }
+        | AttachTarget::DirectoryWorkspace {
             session_name,
             tmux_socket_name: None,
             ..
@@ -6898,7 +6906,13 @@ impl Workspace {
         selection: &SessionSelection,
     ) -> Result<(PresentationKey, Option<AttachRequest>), WorkspaceError> {
         let retained = self.retained_key_for_selection(selection);
-        choose_navigation_target(retained, capture_attach_request(&self.scene, selection))
+        let current = capture_attach_request(&self.scene, selection);
+        let equivalent = current
+            .as_ref()
+            .ok()
+            .and_then(|request| equivalent_tmux_presentation_key(&self.scene.runtime, request))
+            .filter(|key| presentation_is_open(&self.scene, key));
+        choose_navigation_target(retained, equivalent, current)
     }
 
     fn supersede_inflight_attachment(&self) -> Result<Option<PresentationKey>, WorkspaceError> {
@@ -8480,8 +8494,12 @@ fn current_remote_context(entry: &RemoteEntry) -> Option<&RemoteHostContext> {
 
 fn choose_navigation_target(
     retained: Option<PresentationKey>,
+    equivalent: Option<PresentationKey>,
     current: Result<AttachRequest, WorkspaceError>,
 ) -> Result<(PresentationKey, Option<AttachRequest>), WorkspaceError> {
+    if let Some(key) = equivalent {
+        return Ok((key, None));
+    }
     match current {
         Ok(request) => {
             let key = request.presentation_key();

@@ -36,7 +36,7 @@ use crate::{
     finish_pending_creation, fmt, for_each_scene, fresh_herdr_session, herdr_launch_result_matches,
     insert_remote_retained_presentation, insert_retained_presentation, invalidate_kwt_inventory,
     kwt_attachment_failure, kwt_pull_request_import_failure, live_scenes, lock_session_operations,
-    next_operation_id, next_presentation_id, next_scene_id, normalize_attached_worktree_target,
+    next_operation_id, next_presentation_id, next_scene_id, normalize_attached_kwt_target,
     pending_kwt_creation, pending_kwt_creation_target, pending_remote_constructive_snapshot,
     poll_session_startup, preflight_kwt_worktree_remove, publish_refresh,
     publish_worker_at_latest_geometry, ready_content, recapture_remote_herdr_attach_request,
@@ -6034,7 +6034,7 @@ pub(crate) fn run_attach(
                 return;
             }
             if let Some(active) = attachment.active_mut() {
-                normalize_attached_worktree_target(active, &snapshot, &attached_session);
+                normalize_attached_kwt_target(active, &snapshot, &attached_session);
                 active.term = attached_term;
             }
             let surface = worker.surface_handle();
@@ -6357,7 +6357,7 @@ pub(crate) fn run_attach_over_remote(
         return;
     }
     if let Some(active) = attachment.active_mut() {
-        normalize_attached_worktree_target(active, &snapshot, &attached_session);
+        normalize_attached_kwt_target(active, &snapshot, &attached_session);
         active.term = attached_term;
     }
     let surface = worker.surface_handle();

@@ -932,7 +932,7 @@ fn killed_tmux_cleanup_matches_worktree_presentations_by_authoritative_name() {
 
 #[cfg(windows)]
 #[test]
-fn worktree_navigation_reuses_the_equivalent_discovered_tmux_identity() {
+fn default_kwt_navigation_reuses_the_equivalent_discovered_tmux_identity() {
     let identity = session::SessionIdentity::new(100, "$1", 200);
     let snapshot = HostSnapshot::test_fixture(
         "Ubuntu",
@@ -955,14 +955,27 @@ fn worktree_navigation_reuses_the_equivalent_discovered_tmux_identity() {
         tmux_socket_name: None,
     };
 
-    let key = worktree_tmux_presentation_key(&worktree, &snapshot)
+    let key = kwt_tmux_presentation_key(&worktree, &snapshot)
         .expect("the current tmux session supplies a stable presentation key");
     assert_eq!(key, direct.presentation_key());
+
+    let mut directory = direct.clone();
+    directory.target = AttachTarget::DirectoryWorkspace {
+        path: "/work/scratch".to_owned(),
+        session_name: "project-topic".to_owned(),
+        tmux_socket_name: None,
+    };
+    let equivalent = kwt_tmux_presentation_key(&directory, &snapshot)
+        .expect("the directory workspace resolves to its discovered tmux identity");
+    let (key, request) = choose_navigation_target(None, Some(equivalent), Ok(directory))
+        .expect("the existing tmux presentation remains reusable");
+    assert_eq!(key, direct.presentation_key());
+    assert!(request.is_none());
 }
 
 #[cfg(windows)]
 #[test]
-fn launched_worktree_identity_remains_reusable_after_it_becomes_unbound() {
+fn launched_default_kwt_identity_remains_reusable_after_it_becomes_unbound() {
     let identity = session::SessionIdentity::new(100, "$1", 200);
     let snapshot = HostSnapshot::test_fixture(
         "Ubuntu",
@@ -996,7 +1009,7 @@ fn launched_worktree_identity_remains_reusable_after_it_becomes_unbound() {
             navigation_generation: 0,
         }),
     );
-    assert!(normalize_attached_worktree_target(
+    assert!(normalize_attached_kwt_target(
         active.active_mut().expect("active worktree"),
         &snapshot,
         "project-topic",
@@ -1029,6 +1042,40 @@ fn launched_worktree_identity_remains_reusable_after_it_becomes_unbound() {
         attachment: active,
         worker: (),
         presentation_id: 1,
+    });
+    assert!(retained.contains(&direct.presentation_key()));
+
+    let mut directory = direct.clone();
+    directory.target = AttachTarget::DirectoryWorkspace {
+        path: "/work/scratch".to_owned(),
+        session_name: "project-topic".to_owned(),
+        tmux_socket_name: None,
+    };
+    let mut active = AttachmentState::new();
+    active.reserve(directory, AttachTerm::Xterm256Color);
+    assert!(normalize_attached_kwt_target(
+        active.active_mut().expect("active directory workspace"),
+        &snapshot,
+        "project-topic",
+    ));
+    assert_eq!(
+        active
+            .active()
+            .expect("normalized directory workspace")
+            .request
+            .presentation_key(),
+        direct.presentation_key(),
+    );
+    let active = active
+        .take_active()
+        .expect("retain active directory workspace");
+    let mut retained = RetainedPresentations::new();
+    retained.insert(RetainedPresentation {
+        key: active.request.presentation_key(),
+        selection: active.request.selection(),
+        attachment: active,
+        worker: (),
+        presentation_id: 2,
     });
     assert!(retained.contains(&direct.presentation_key()));
 }
@@ -2465,7 +2512,7 @@ fn current_inventory_identity_wins_over_a_same_name_retained_session() {
     );
 
     let (selected, request) =
-        choose_navigation_target(Some(stale.presentation_key()), Ok(current.clone()))
+        choose_navigation_target(Some(stale.presentation_key()), None, Ok(current.clone()))
             .expect("current session remains selectable");
 
     assert_eq!(selected, current.presentation_key());
