@@ -1168,6 +1168,34 @@ struct WorkspaceWindowStateTests {
         }
     }
 
+    @Test("a direct named endpoint requires an exact restoration probe")
+    func directNamedEndpointRequiresExactProbe() {
+        let fixture = RestorationFixture.local(
+            sessionName: "editor",
+            socketName: "kwt",
+            tmuxAttachMode: .direct
+        )
+        let state = WorkspaceWindowState.capture(
+            windowID: UUID(),
+            selection: fixture.selection,
+            activeTmux: fixture.tmuxSelection,
+            snapshot: fixture.snapshot
+        )
+        var changed = fixture.snapshot
+        changed.hosts[0].tmuxSessions = [
+            TmuxSessionSummary(name: "editor", managed: false, windows: []),
+        ]
+
+        guard case let .needsExactTmuxProbe(_, selection) =
+            WorkspaceWindowRestorationResolver.resolve(state, in: changed)
+        else {
+            Issue.record("direct named restoration must probe its exact socket")
+            return
+        }
+        #expect(selection.socketName == "kwt")
+        #expect(selection.tmuxAttachMode == .direct)
+    }
+
     @Test(
         "ordinary worktree restoration rejects changed tmux ownership",
         arguments: OrdinaryOwnershipDrift.allCases

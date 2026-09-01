@@ -13,6 +13,32 @@ import Testing
 
 extension WorkspaceTmuxDiscoveryTests {
     @MainActor
+    @Test("unresolved protected worktree stays pending")
+    func unresolvedProtectedWorktreeStaysPending() throws {
+        let environment = try setupStandardEnvironment()
+        let model = try makeModel(
+            database: environment.database,
+            localHostID: environment.host.id,
+            snapshot: environment.snapshot,
+            nativeTmuxPathProvider: {
+                successfulTmuxResolution("/opt/homebrew/bin/tmux")
+            }
+        )
+        let selection = WorkspaceTmuxSessionSelection(
+            hostID: environment.host.id,
+            name: "kwt-ghosthub-main",
+            worktreeID: environment.worktree.id,
+            worktreePath: environment.worktree.path,
+            tmuxAttachMode: .protected
+        )
+
+        model.openBorrowedTmuxSession(selection)
+
+        #expect(model.retainedBorrowedTmuxHandle(for: selection) == nil)
+        #expect(model.activeBorrowedTmuxSelection == nil)
+    }
+
+    @MainActor
     @Test("created sessions publish into host inventory immediately")
     func createdSessionPublishesImmediately() throws {
         let environment = try setupStandardEnvironment()

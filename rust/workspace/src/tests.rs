@@ -442,7 +442,10 @@ fn worktree_removal_capture_requires_the_reviewed_tmux_socket() {
             false,
             Some(generation.to_owned()),
             "project-protected",
-            Some("kwt-pr-reviewed".to_owned()),
+            (
+                Some("kwt-pr-reviewed".to_owned()),
+                host::KwtTmuxAttachMode::Protected,
+            ),
             false,
         ));
 
@@ -457,6 +460,7 @@ fn worktree_removal_capture_requires_the_reviewed_tmux_socket() {
         generation,
         "project-protected",
         Some("kwt-pr-reviewed"),
+        host::KwtTmuxAttachMode::Protected,
     )
     .expect("the reviewed protected socket grants removal capture");
     assert_eq!(captured.3.as_deref(), Some("kwt-pr-reviewed"));
@@ -475,9 +479,60 @@ fn worktree_removal_capture_requires_the_reviewed_tmux_socket() {
             generation,
             "project-protected",
             Some("kwt-pr-reviewed"),
+            host::KwtTmuxAttachMode::Protected,
         )
         .is_err(),
         "a changed protected socket requires a fresh removal confirmation"
+    );
+    workspace.scene.runtime.hosts.write().expect("hosts")[0].projects[0].worktrees[1]
+        .tmux_socket_name = Some("kwt-pr-reviewed".to_owned());
+    workspace.scene.runtime.hosts.write().expect("hosts")[0].projects[0].worktrees[1]
+        .tmux_attach_mode = host::KwtTmuxAttachMode::Direct;
+    assert!(
+        capture_kwt_worktree_removal_context(
+            &workspace.scene.runtime,
+            "wsl",
+            "Ubuntu",
+            "project-id",
+            "/repos/project",
+            "project-fingerprint",
+            "/work/project/protected",
+            generation,
+            "project-protected",
+            Some("kwt-pr-reviewed"),
+            host::KwtTmuxAttachMode::Protected,
+        )
+        .is_err(),
+        "a changed attachment mode requires a fresh removal confirmation"
+    );
+
+    workspace.scene.runtime.hosts.write().expect("hosts")[0].projects[0]
+        .worktrees
+        .push(WorktreeItem::new(
+            "/work/project/unresolved",
+            "unresolved",
+            false,
+            Some("33333333333333333333333333333333".to_owned()),
+            "project-unresolved",
+            (None, host::KwtTmuxAttachMode::Protected),
+            false,
+        ));
+    assert!(
+        capture_kwt_worktree_removal_context(
+            &workspace.scene.runtime,
+            "wsl",
+            "Ubuntu",
+            "project-id",
+            "/repos/project",
+            "project-fingerprint",
+            "/work/project/unresolved",
+            "33333333333333333333333333333333",
+            "project-unresolved",
+            None,
+            host::KwtTmuxAttachMode::Protected,
+        )
+        .is_err(),
+        "an unresolved protected endpoint cannot fall back to default tmux"
     );
 }
 
@@ -505,7 +560,7 @@ fn later_kwt_inventory_resolves_a_pending_created_worktree_once() {
         });
     let inventory = KwtInventory::parse(
             br#"[{"repository":"github.com/acme/widget","name":"widget","path":"/code/widget","last_touched":null,"registration_fingerprint":"registration"}]"#,
-            br#"[{"path":"/work/widget/new","branch":"feature/new","commit_hash":"abc","is_main":false,"created_at":null,"generation":"0123456789abcdef0123456789abcdef","repository":"github.com/acme/widget","session_name":"widget-new","tmux_socket_name":null}]"#,
+            br#"[{"path":"/work/widget/new","branch":"feature/new","commit_hash":"abc","is_main":false,"created_at":null,"generation":"0123456789abcdef0123456789abcdef","repository":"github.com/acme/widget","session_name":"widget-new","tmux_socket_name":null,"tmux_attach_mode":"direct"}]"#,
             b"[]",
         )
         .expect("valid KWT inventory");
@@ -565,7 +620,7 @@ fn pending_creation_ignores_a_preexisting_same_branch_worktree_and_expires() {
         });
     let inventory = KwtInventory::parse(
             br#"[{"repository":"github.com/acme/widget","name":"widget","path":"/code/widget","last_touched":null,"registration_fingerprint":"registration"}]"#,
-            br#"[{"path":"/work/widget/existing","branch":"feature/new","commit_hash":"def","is_main":false,"created_at":null,"generation":"fedcba9876543210fedcba9876543210","repository":"github.com/acme/widget","session_name":"widget-existing","tmux_socket_name":null}]"#,
+            br#"[{"path":"/work/widget/existing","branch":"feature/new","commit_hash":"def","is_main":false,"created_at":null,"generation":"fedcba9876543210fedcba9876543210","repository":"github.com/acme/widget","session_name":"widget-existing","tmux_socket_name":null,"tmux_attach_mode":"direct"}]"#,
             b"[]",
         )
         .expect("valid KWT inventory");
@@ -609,7 +664,7 @@ fn confirmed_creation_expiry_rejects_a_late_same_branch_worktree() {
         });
     let inventory = KwtInventory::parse(
             br#"[{"repository":"github.com/acme/widget","name":"widget","path":"/code/widget","last_touched":null,"registration_fingerprint":"registration"}]"#,
-            br#"[{"path":"/work/widget/late","branch":"feature/new","commit_hash":"abc","is_main":false,"created_at":null,"generation":"0123456789abcdef0123456789abcdef","repository":"github.com/acme/widget","session_name":"widget-late","tmux_socket_name":null}]"#,
+            br#"[{"path":"/work/widget/late","branch":"feature/new","commit_hash":"abc","is_main":false,"created_at":null,"generation":"0123456789abcdef0123456789abcdef","repository":"github.com/acme/widget","session_name":"widget-late","tmux_socket_name":null,"tmux_attach_mode":"direct"}]"#,
             b"[]",
         )
         .expect("valid KWT inventory");
@@ -666,6 +721,7 @@ fn worktree_removal_authority_can_be_restored_before_dispatch() {
             generation: "0123456789abcdef0123456789abcdef".to_owned(),
             session_name: "widget-topic".to_owned(),
             socket_name: None,
+            tmux_attach_mode: host::KwtTmuxAttachMode::Direct,
             live_target: Some(Arc::new(host::LiveSessionTarget::test_fixture(
                 &snapshot,
                 "widget-topic",
@@ -717,6 +773,10 @@ fn worktree_removal_authority_can_be_restored_before_dispatch() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one inventory verifies every field that grants exact worktree removal authority"
+)]
 fn worktree_removal_reservation_requires_the_exact_non_main_inventory_row() {
     let project = ProjectItem::new(
         "github.com/acme/widget",
@@ -730,7 +790,7 @@ fn worktree_removal_reservation_requires_the_exact_non_main_inventory_row() {
                 true,
                 Some("11111111111111111111111111111111".to_owned()),
                 "widget-main",
-                None,
+                (None, host::KwtTmuxAttachMode::Direct),
                 false,
             ),
             WorktreeItem::new(
@@ -739,7 +799,7 @@ fn worktree_removal_reservation_requires_the_exact_non_main_inventory_row() {
                 false,
                 Some("22222222222222222222222222222222".to_owned()),
                 "widget-topic",
-                None,
+                (None, host::KwtTmuxAttachMode::Direct),
                 true,
             ),
             WorktreeItem::new(
@@ -748,17 +808,25 @@ fn worktree_removal_reservation_requires_the_exact_non_main_inventory_row() {
                 false,
                 Some("33333333333333333333333333333333".to_owned()),
                 "widget-protected",
-                Some("protected-socket".to_owned()),
+                (
+                    Some("protected-socket".to_owned()),
+                    host::KwtTmuxAttachMode::Protected,
+                ),
                 false,
             ),
         ],
     );
-    let remove = |path: &str, generation: &str, session: &str, socket_name: Option<&str>| {
+    let remove = |path: &str,
+                  generation: &str,
+                  session: &str,
+                  socket_name: Option<&str>,
+                  tmux_attach_mode: host::KwtTmuxAttachMode| {
         KwtWorktreeOperation::Remove {
             worktree_path: path.to_owned(),
             generation: generation.to_owned(),
             session_name: session.to_owned(),
             socket_name: socket_name.map(str::to_owned),
+            tmux_attach_mode,
             live_target: None,
             operation_id: 1,
         }
@@ -772,6 +840,7 @@ fn worktree_removal_reservation_requires_the_exact_non_main_inventory_row() {
                 "22222222222222222222222222222222",
                 "widget-topic",
                 None,
+                host::KwtTmuxAttachMode::Direct,
             ),
         )
         .is_ok()
@@ -784,6 +853,7 @@ fn worktree_removal_reservation_requires_the_exact_non_main_inventory_row() {
                 "11111111111111111111111111111111",
                 "widget-main",
                 None,
+                host::KwtTmuxAttachMode::Direct,
             ),
         )
         .is_err()
@@ -796,6 +866,7 @@ fn worktree_removal_reservation_requires_the_exact_non_main_inventory_row() {
                 "22222222222222222222222222222222",
                 "replacement",
                 None,
+                host::KwtTmuxAttachMode::Direct,
             ),
         )
         .is_err()
@@ -808,10 +879,25 @@ fn worktree_removal_reservation_requires_the_exact_non_main_inventory_row() {
                 "33333333333333333333333333333333",
                 "widget-protected",
                 Some("protected-socket"),
+                host::KwtTmuxAttachMode::Protected,
             ),
         )
         .is_ok(),
         "custom-socket worktrees are removable only through their exact protected socket"
+    );
+    assert!(
+        validate_kwt_worktree_operation(
+            &project,
+            &remove(
+                "/work/widget/protected",
+                "33333333333333333333333333333333",
+                "widget-protected",
+                Some("protected-socket"),
+                host::KwtTmuxAttachMode::Direct,
+            ),
+        )
+        .is_err(),
+        "a changed attachment mode invalidates the removal"
     );
 }
 
@@ -822,8 +908,9 @@ fn killed_tmux_cleanup_matches_worktree_presentations_by_authoritative_name() {
         repository: "project-id".to_owned(),
         registration_fingerprint: "registration".to_owned(),
         path: "/work/project/topic".to_owned(),
-        generation: Some("generation".to_owned()),
+        generation: "generation".to_owned(),
         session_name: "project-topic".to_owned(),
+        tmux_socket_name: None,
     };
 
     assert!(attach_target_matches_killed_tmux(
@@ -863,8 +950,9 @@ fn worktree_navigation_reuses_the_equivalent_discovered_tmux_identity() {
         repository: "project-id".to_owned(),
         registration_fingerprint: "registration".to_owned(),
         path: "/work/project/topic".to_owned(),
-        generation: Some("generation".to_owned()),
+        generation: "generation".to_owned(),
         session_name: "project-topic".to_owned(),
+        tmux_socket_name: None,
     };
 
     let key = worktree_tmux_presentation_key(&worktree, &snapshot)
@@ -892,8 +980,9 @@ fn launched_worktree_identity_remains_reusable_after_it_becomes_unbound() {
         repository: "project-id".to_owned(),
         registration_fingerprint: "registration".to_owned(),
         path: "/work/project/topic".to_owned(),
-        generation: Some("generation".to_owned()),
+        generation: "generation".to_owned(),
         session_name: "project-topic".to_owned(),
+        tmux_socket_name: None,
     };
     let worktree_key = worktree.presentation_key();
 
@@ -959,7 +1048,7 @@ fn successful_worktree_removal_tombstones_only_the_exact_cached_generation() {
                 false,
                 Some("old-generation".to_owned()),
                 "project-topic",
-                None,
+                (None, host::KwtTmuxAttachMode::Direct),
                 false,
             ),
             WorktreeItem::new(
@@ -968,7 +1057,7 @@ fn successful_worktree_removal_tombstones_only_the_exact_cached_generation() {
                 false,
                 Some("replacement-generation".to_owned()),
                 "project-topic",
-                None,
+                (None, host::KwtTmuxAttachMode::Direct),
                 false,
             ),
         ],
@@ -1575,7 +1664,7 @@ fn kwt_worktree_workspace_fixture() -> (Workspace, Arc<ManualRefreshRuntime>) {
         .store(7, Ordering::Release);
     let inventory = KwtInventory::parse(
             br#"[{"repository":"project-id","name":"project","path":"/repos/project","last_touched":null,"registration_fingerprint":"project-fingerprint"}]"#,
-            br#"[{"path":"/repos/project","branch":"main","commit_hash":"abc","is_main":true,"created_at":null,"generation":"0123456789abcdef0123456789abcdef","repository":"project-id","session_name":"project-main","tmux_socket_name":null}]"#,
+            br#"[{"path":"/repos/project","branch":"main","commit_hash":"abc","is_main":true,"created_at":null,"generation":"0123456789abcdef0123456789abcdef","repository":"project-id","session_name":"project-main","tmux_socket_name":null,"tmux_attach_mode":"direct"}]"#,
             b"[]",
         )
         .expect("valid KWT inventory");
@@ -5570,8 +5659,8 @@ fn kwt_inventory_projects_worktrees_without_replacing_session_state() {
         .store(7, Ordering::Release);
     let inventory = KwtInventory::parse(
             br#"[{"repository":"project-id","name":"project","path":"/repos/project","last_touched":null,"registration_fingerprint":"project-fingerprint"}]"#,
-            br#"[{"path":"/repos/project","branch":"main","commit_hash":"abc","is_main":true,"created_at":null,"generation":"g1","repository":"project-id","session_name":"project-main","tmux_socket_name":null}]"#,
-            br#"[{"name":"scratch","path":"/work/scratch","session_name":"scratch","session_live":false}]"#,
+            br#"[{"path":"/repos/project","branch":"main","commit_hash":"abc","is_main":true,"created_at":null,"generation":"g1","repository":"project-id","session_name":"project-main","tmux_socket_name":null,"tmux_attach_mode":"direct"}]"#,
+            br#"[{"name":"scratch","path":"/work/scratch","session_name":"scratch","session_live":false,"tmux_socket_name":"kwt","tmux_attach_mode":"direct"}]"#,
         )
         .expect("valid KWT inventory");
 
@@ -5648,7 +5737,17 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
         TerminalAppearance::default(),
         Some(WslHostSpec::available(config.clone(), executable.clone())),
     );
-    let snapshot = HostSnapshot::test_fixture("Ubuntu", "boot", 42, Vec::new());
+    let generationless_identity = session::SessionIdentity::new(100, "$1", 200);
+    let snapshot = HostSnapshot::test_fixture(
+        "Ubuntu",
+        "boot",
+        42,
+        vec![session::DiscoveredSession::new(
+            "project-legacy",
+            generationless_identity.clone(),
+            0,
+        )],
+    );
     *workspace.scene.runtime.host.lock().expect("published host") = Some(Published::new(
         HostContext {
             host: WslHost::new(
@@ -5673,7 +5772,7 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
         .store(7, Ordering::Release);
     let inventory = KwtInventory::parse(
             br#"[{"repository":"project-id","name":"project","path":"/repos/project","last_touched":null,"registration_fingerprint":"project-fingerprint"}]"#,
-            br#"[{"path":"/work/project/topic","branch":"topic","commit_hash":"abc","is_main":false,"created_at":null,"generation":"g7","repository":"project-id","session_name":"project-topic","tmux_socket_name":null},{"path":"/work/project/pr-17","branch":"pr-17","commit_hash":"def","is_main":false,"created_at":null,"generation":"g8","repository":"project-id","session_name":"project-pr-17","tmux_socket_name":"kwt-pr-a1b2"}]"#,
+            br#"[{"path":"/work/project/legacy","branch":"legacy","commit_hash":"123","is_main":false,"created_at":null,"generation":null,"repository":"project-id","session_name":"project-legacy","tmux_socket_name":null,"tmux_attach_mode":"direct"},{"path":"/work/project/topic","branch":"topic","commit_hash":"abc","is_main":false,"created_at":null,"generation":"g7","repository":"project-id","session_name":"project-topic","tmux_socket_name":null,"tmux_attach_mode":"direct"},{"path":"/work/project/named","branch":"named","commit_hash":"cab","is_main":false,"created_at":null,"generation":"g9","repository":"project-id","session_name":"project-named","tmux_socket_name":"kwt","tmux_attach_mode":"direct"},{"path":"/work/project/pr-17","branch":"pr-17","commit_hash":"def","is_main":false,"created_at":null,"generation":"g8","repository":"project-id","session_name":"project-pr-17","tmux_socket_name":"kwt-pr-a1b2","tmux_attach_mode":"protected"},{"path":"/work/project/pr-18","branch":"pr-18","commit_hash":"fed","is_main":false,"created_at":null,"generation":"g10","repository":"project-id","session_name":"project-pr-18","tmux_socket_name":null,"tmux_attach_mode":"protected"}]"#,
             b"[]",
         )
         .expect("valid KWT inventory");
@@ -5683,6 +5782,47 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
         snapshot.endpoint(),
         snapshot.runtime(),
         &inventory,
+    );
+
+    let generationless = capture_attach_request(
+        &workspace.scene,
+        &SessionSelection::kwt_workspace(
+            "wsl",
+            "Ubuntu",
+            "project-legacy",
+            host::KwtTmuxAttachMode::Direct,
+            None,
+            "/work/project/legacy",
+            None,
+        ),
+    )
+    .expect("a generationless worktree attaches to its discovered tmux identity");
+    assert!(matches!(
+        generationless.target,
+        AttachTarget::DiscoveredWorktree {
+            ref repository,
+            ref registration_fingerprint,
+            ref path,
+            ref session_name,
+            ref identity,
+        } if repository == "project-id"
+            && registration_fingerprint == "project-fingerprint"
+            && path == "/work/project/legacy"
+            && session_name == "project-legacy"
+            && identity == &generationless_identity
+    ));
+    assert_eq!(
+        generationless.selection(),
+        SessionSelection::kwt_workspace(
+            "wsl",
+            "Ubuntu",
+            "project-legacy",
+            host::KwtTmuxAttachMode::Direct,
+            None,
+            "/work/project/legacy",
+            None,
+        ),
+        "the presentation remains owned by the generationless KWT row"
     );
 
     let request = capture_kwt_worktree_request(
@@ -5696,10 +5836,57 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
         Some("g7"),
         "project-topic",
         None,
+        host::KwtTmuxAttachMode::Direct,
     )
     .expect("KWT identity grants repair-or-open authority");
     assert!(matches!(request.target, AttachTarget::Worktree { .. }));
     assert_eq!(request.name, "project-topic");
+    let direct_named = capture_kwt_worktree_request(
+        &workspace.scene,
+        "wsl",
+        "Ubuntu",
+        "project-id",
+        "/repos/project",
+        "project-fingerprint",
+        "/work/project/named",
+        Some("g9"),
+        "project-named",
+        Some("kwt"),
+        host::KwtTmuxAttachMode::Direct,
+    )
+    .expect("a direct named endpoint grants ordinary KWT open authority");
+    assert!(matches!(direct_named.target, AttachTarget::Worktree { .. }));
+    let direct_named_selection = direct_named.selection();
+    assert_eq!(direct_named_selection.tmux_socket_name(), Some("kwt"));
+    assert_eq!(
+        direct_named_selection.tmux_attach_mode(),
+        Some(host::KwtTmuxAttachMode::Direct)
+    );
+    assert_ne!(
+        direct_named_selection,
+        SessionSelection::new("wsl", "Ubuntu", "project-named")
+    );
+    assert!(matches!(
+        capture_kill_request(&workspace.scene, &direct_named_selection, 8)
+            .expect("direct named selection grants an exact socket kill query"),
+        KillCaptureRequest::Tmux { selection, .. }
+            if selection.tmux_socket_name() == Some("kwt")
+                && selection.tmux_attach_mode()
+                    == Some(host::KwtTmuxAttachMode::Direct)
+    ));
+    let attached_named = capture_attach_request(&workspace.scene, &direct_named_selection)
+        .expect("a live direct named worktree opens through KWT");
+    assert!(matches!(
+        attached_named.target,
+        AttachTarget::Worktree {
+            ref path,
+            ref session_name,
+            ref tmux_socket_name,
+            ..
+        } if path == "/work/project/named"
+            && session_name == "project-named"
+            && tmux_socket_name.as_deref() == Some("kwt")
+    ));
     let protected = capture_kwt_worktree_request(
         &workspace.scene,
         "wsl",
@@ -5711,6 +5898,7 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
         Some("g8"),
         "project-pr-17",
         Some("kwt-pr-a1b2"),
+        host::KwtTmuxAttachMode::Protected,
     )
     .expect("KWT identity grants protected attach authority");
     assert!(matches!(
@@ -5733,10 +5921,28 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
             "project-id",
             "/repos/project",
             "project-fingerprint",
+            "/work/project/pr-18",
+            Some("g10"),
+            "project-pr-18",
+            None,
+            host::KwtTmuxAttachMode::Protected,
+        )
+        .is_err(),
+        "an unresolved protected endpoint cannot fall through to direct attachment"
+    );
+    assert!(
+        capture_kwt_worktree_request(
+            &workspace.scene,
+            "wsl",
+            "Ubuntu",
+            "project-id",
+            "/repos/project",
+            "project-fingerprint",
             "/work/project/pr-17",
             Some("g8"),
             "project-pr-17",
             Some("kwt-pr-replaced"),
+            host::KwtTmuxAttachMode::Protected,
         )
         .is_err(),
         "a stale protected-socket action cannot open the replacement server"
@@ -5759,9 +5965,51 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
             Some("stale"),
             "project-topic",
             None,
+            host::KwtTmuxAttachMode::Direct,
         )
         .is_err()
     );
+    let directory_inventory = KwtInventory::parse(
+        b"[]",
+        b"[]",
+        br#"[{"name":"scratch","path":"/work/scratch","session_name":"scratch","session_live":true,"tmux_socket_name":"kwt","tmux_attach_mode":"direct"}]"#,
+    )
+    .expect("valid directory workspace inventory");
+    workspace
+        .scene
+        .runtime
+        .kwt_refresh_generation
+        .store(8, Ordering::Release);
+    publish_kwt_inventory(
+        &workspace.scene,
+        8,
+        snapshot.endpoint(),
+        snapshot.runtime(),
+        &directory_inventory,
+    );
+    let directory = capture_attach_request(
+        &workspace.scene,
+        &SessionSelection::kwt_workspace(
+            "wsl",
+            "Ubuntu",
+            "scratch",
+            host::KwtTmuxAttachMode::Direct,
+            Some("kwt".to_owned()),
+            "/work/scratch",
+            None,
+        ),
+    )
+    .expect("a direct named directory workspace opens through KWT");
+    assert!(matches!(
+        directory.target,
+        AttachTarget::DirectoryWorkspace {
+            ref path,
+            ref session_name,
+            ref tmux_socket_name,
+        } if path == "/work/scratch"
+            && session_name == "scratch"
+            && tmux_socket_name.as_deref() == Some("kwt")
+    ));
 }
 
 #[test]
@@ -8281,6 +8529,7 @@ fn removed_kwt_worktree_drops_matching_confirmations_in_every_scene() {
         generation: generation.to_owned(),
         session_name: "widget-topic".to_owned(),
         socket_name: None,
+        tmux_attach_mode: host::KwtTmuxAttachMode::Direct,
         live_target: None,
     };
     *b.scene
@@ -8336,7 +8585,7 @@ fn removed_kwt_worktree_drops_matching_confirmations_in_every_scene() {
 fn kwt_removal_reconciliation_branches_gate_confirmation_drops() {
     fn widget_inventory(with_topic_worktree: bool) -> KwtInventory {
         let worktrees: &[u8] = if with_topic_worktree {
-            br#"[{"path":"/work/widget/topic","branch":"topic","commit_hash":"abc","is_main":false,"created_at":null,"generation":"0123456789abcdef0123456789abcdef","repository":"github.com/acme/widget","session_name":"widget-topic","tmux_socket_name":null}]"#
+            br#"[{"path":"/work/widget/topic","branch":"topic","commit_hash":"abc","is_main":false,"created_at":null,"generation":"0123456789abcdef0123456789abcdef","repository":"github.com/acme/widget","session_name":"widget-topic","tmux_socket_name":null,"tmux_attach_mode":"direct"}]"#
         } else {
             b"[]"
         };
@@ -8367,6 +8616,7 @@ fn kwt_removal_reconciliation_branches_gate_confirmation_drops() {
             generation: generation.to_owned(),
             session_name: "widget-topic".to_owned(),
             socket_name: None,
+            tmux_attach_mode: host::KwtTmuxAttachMode::Direct,
             live_target: None,
         });
     };
@@ -8421,6 +8671,7 @@ fn kwt_removal_reconciliation_branches_gate_confirmation_drops() {
             generation: generation.to_owned(),
             session_name: "widget-topic".to_owned(),
             socket_name: None,
+            tmux_attach_mode: host::KwtTmuxAttachMode::Direct,
             live_target: None,
             operation_id: 9,
         },
@@ -9341,6 +9592,7 @@ fn removal_completing_during_identity_capture_cannot_publish_a_stale_confirmatio
         generation: generation.to_owned(),
         session_name: "widget-topic".to_owned(),
         socket_name: None,
+        tmux_attach_mode: host::KwtTmuxAttachMode::Direct,
     };
     // Both scenes' removal requests recorded their capture intents (the
     // request registration writes exactly this shape) and the captured
@@ -10843,6 +11095,7 @@ fn created_worktree_target() -> KwtWorktreeTarget {
         generation: Some("0123456789abcdef0123456789abcdef".to_owned()),
         session_name: "widget-topic".to_owned(),
         tmux_socket_name: None,
+        tmux_attach_mode: host::KwtTmuxAttachMode::Direct,
     }
 }
 
@@ -11824,6 +12077,7 @@ fn destructive_lifecycle_paths_refuse_a_closed_scene() {
             &"a".repeat(40),
             "ghosthub/web",
             None,
+            host::KwtTmuxAttachMode::Direct,
         )
         .expect_err("a closed scene arms no worktree removal");
     assert!(error.to_string().contains("closed"), "{error}");

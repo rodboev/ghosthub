@@ -13,6 +13,51 @@ import Testing
 
 extension WorkspaceTmuxDiscoveryTests {
     @MainActor
+    @Test("direct named directory kill uses exact endpoint review")
+    func directNamedDirectoryKillUsesExactEndpointReview() async throws {
+        let environment = try setupStandardEnvironment()
+        let workspace = DirectoryWorkspaceSummary(
+            id: UUID(),
+            hostID: environment.host.id,
+            name: "jibot",
+            path: "/workspaces/jibot",
+            tmuxSessionName: "kwt-workspace-dir-jibot-abc",
+            tmuxSocketName: "kwt",
+            tmuxAttachMode: .direct,
+            sessionLive: true
+        )
+        var snapshot = environment.snapshot
+        snapshot.directoryWorkspaces = [workspace]
+        let reviews = Counter()
+        let model = try makeModel(
+            database: environment.database,
+            localHostID: environment.host.id,
+            snapshot: snapshot,
+            tmuxSessionIdentityReviewer: { selection, identity, _ in
+                _ = reviews.increment()
+                #expect(selection.socketName == "kwt")
+                #expect(identity == nil)
+                return ReviewedTmuxSessionIdentity(
+                    identity: TmuxSessionIdentity(
+                        serverPID: "31415",
+                        sessionID: "$8",
+                        createdAt: "1721552400"
+                    ),
+                    routeIdentity: nil
+                )
+            }
+        )
+        let selection = WorkspaceSidebarModel.tmuxSessionSelection(
+            for: workspace
+        )
+
+        let request = try await model.prepareTmuxSessionKill(selection)
+
+        #expect(reviews.count == 1)
+        #expect(request.serverPID == "31415")
+    }
+
+    @MainActor
     @Test("kill carries reviewed identity and route through confirmation")
     func killUsesConfirmedSessionIdentity() async throws {
         let environment = try setupStandardEnvironment()

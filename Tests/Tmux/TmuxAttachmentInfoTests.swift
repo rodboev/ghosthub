@@ -917,6 +917,19 @@ struct TmuxAttachmentInfoTests {
         #expect(!command.contains("/worktrees/pr-32"))
     }
 
+    @Test("unresolved protected attachment never uses the default server")
+    func unresolvedProtectedAttachOnlyCommand() {
+        let command = TmuxAttachmentInfo(
+            sessionName: "pr-32",
+            host: .local,
+            protectedWorkspacePath: "/worktrees/pr-32",
+            launchMode: .attachOnly
+        ).attachCommand(tmuxPath: "/usr/bin/tmux")
+
+        #expect(command.contains("protected tmux endpoint is unavailable"))
+        #expect(!command.contains("attach-session"))
+    }
+
     @Test("confirmed protected Windows session reattaches through psmux only")
     func protectedWindowsAttachOnlyCommand() throws {
         let command = TmuxAttachmentInfo(

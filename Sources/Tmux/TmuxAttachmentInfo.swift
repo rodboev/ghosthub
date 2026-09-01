@@ -246,13 +246,20 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
                 }
             }
         case .attachOnly:
-            commands.append(mouseSetupCommand(tmuxPath: tmuxPath))
-            commands.append(
-                presentationCommand?.bestEffortCommand(
-                    tmuxPath: tmuxPath
-                ) ?? ":"
-            )
-            commands.append("exec \(attach)")
+            if protectedWorkspacePath != nil, socketName == nil {
+                commands.append(
+                    "printf 'Ghosthub: protected tmux endpoint is unavailable\\n' >&2"
+                )
+                commands.append("exit 1")
+            } else {
+                commands.append(mouseSetupCommand(tmuxPath: tmuxPath))
+                commands.append(
+                    presentationCommand?.bestEffortCommand(
+                        tmuxPath: tmuxPath
+                    ) ?? ":"
+                )
+                commands.append("exec \(attach)")
+            }
         case .create:
             let createAndAttach = localCreateAndAttachCommand(
                 tmuxPath: tmuxPath,
@@ -377,7 +384,13 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
             )
         }
         let attach: String
-        if let protectedWorkspacePath, launchMode != .attachOnly {
+        if protectedWorkspacePath != nil,
+           socketName == nil,
+           launchMode == .attachOnly {
+            attach =
+                "printf 'Ghosthub: protected tmux endpoint is unavailable\\n' >&2; "
+                    + "exit 1"
+        } else if let protectedWorkspacePath, launchMode != .attachOnly {
             let protectedAttach: String
             if let remoteKwtCommandPrelude {
                 let kwtAttach = remoteKwtCommandPrelude
@@ -525,7 +538,11 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
         sshConnectionArguments: [String]
     ) -> String {
         let attach: String
-        if let protectedWorkspacePath, launchMode != .attachOnly {
+        if protectedWorkspacePath != nil,
+           socketName == nil,
+           launchMode == .attachOnly {
+            attach = "Write-Error 'Ghosthub: protected tmux endpoint is unavailable'; exit 1"
+        } else if let protectedWorkspacePath, launchMode != .attachOnly {
             attach = """
             \(powerShellKwtResolutionPrelude(
                 managedRelativePath: windowsKwtRelativePath

@@ -310,17 +310,21 @@ private final class ControlledProtectedProbe: @unchecked Sendable {
 }
 
 @MainActor
-private struct ProtectedRestorationHarness {
+private struct ExactTmuxRestorationHarness {
     let model: WorkspaceSceneModel
     let probe: ProtectedProbeSpy
     let savedState: WorkspaceWindowState
 
-    static func make(outcome: ProtectedProbeSpy.Outcome) throws -> Self {
+    static func make(
+        outcome: ProtectedProbeSpy.Outcome,
+        socketName: String = "kwt-pr-0123456789abcdef",
+        attachMode: TmuxAttachMode = .protected
+    ) throws -> Self {
         let environment = try setupStandardEnvironment()
         var snapshot = environment.snapshot
         snapshot.worktrees[0].tmuxSessionName = "pr-42"
-        snapshot.worktrees[0].tmuxSocketName = "kwt-pr-0123456789abcdef"
-        snapshot.worktrees[0].tmuxAttachMode = .protected
+        snapshot.worktrees[0].tmuxSocketName = socketName
+        snapshot.worktrees[0].tmuxAttachMode = attachMode
         snapshot.worktrees[0].generation = restorationWorktreeGeneration
         snapshot.hosts[0].tmuxSessions = [
             TmuxSessionSummary(name: "pr-42", managed: false, windows: []),
@@ -343,7 +347,7 @@ private struct ProtectedRestorationHarness {
             tmux: .init(
                 hostKey: environment.host.configKey,
                 sessionName: "pr-42",
-                socketName: "kwt-pr-0123456789abcdef",
+                socketName: socketName,
                 owner: .worktree(
                     generation: restorationWorktreeGeneration
                 )
@@ -1645,7 +1649,7 @@ struct WorkspaceRestorationTests {
 
     @Test("protected restoration probes exact socket before kwt attach")
     func protectedRestorationProbesBeforeAttach() async throws {
-        let harness = try ProtectedRestorationHarness.make(outcome: .present)
+        let harness = try ExactTmuxRestorationHarness.make(outcome: .present)
 
         harness.model.beginRestoration(harness.savedState)
         await waitUntil { harness.probe.selections.count == 1 }
@@ -1666,9 +1670,29 @@ struct WorkspaceRestorationTests {
         #expect(!harness.model.suppressesAutomaticWorktreeSessionOpen)
     }
 
+    @Test("direct named restoration probes its exact endpoint")
+    func directNamedRestorationProbesBeforeAttach() async throws {
+        let harness = try ExactTmuxRestorationHarness.make(
+            outcome: .present,
+            socketName: "kwt",
+            attachMode: .direct
+        )
+
+        harness.model.beginRestoration(harness.savedState)
+        await waitUntil { harness.probe.selections.count == 1 }
+
+        let selection = try #require(harness.probe.selections.first)
+        #expect(selection.socketName == "kwt")
+        #expect(selection.tmuxAttachMode == .direct)
+        await waitUntilMainActor {
+            harness.model.activeBorrowedTmuxSelection != nil
+        }
+        #expect(harness.model.activeBorrowedTmuxSelection == selection)
+    }
+
     @Test("absent protected session remains pending without fallback")
     func protectedAbsenceStaysPending() async throws {
-        let harness = try ProtectedRestorationHarness.make(outcome: .absent)
+        let harness = try ExactTmuxRestorationHarness.make(outcome: .absent)
 
         harness.model.beginRestoration(harness.savedState)
         await waitUntil { harness.probe.completionCount >= 1 }
@@ -1683,7 +1707,7 @@ struct WorkspaceRestorationTests {
 
     @Test("failed protected probe retries only after inventory refresh")
     func protectedFailureRetriesOnRefresh() async throws {
-        let harness = try ProtectedRestorationHarness.make(outcome: .failed)
+        let harness = try ExactTmuxRestorationHarness.make(outcome: .failed)
 
         harness.model.beginRestoration(harness.savedState)
         await waitUntil { harness.probe.completionCount >= 1 }
@@ -1958,7 +1982,7 @@ struct WorkspaceRestorationTests {
         var updatedSnapshot = model.snapshot
         updatedSnapshot.worktrees[0].path = "/tmp/ghosthub-refreshed"
         model.snapshot = updatedSnapshot
-        guard case .needsProtectedProbe = WorkspaceWindowRestorationResolver
+        guard case .needsExactTmuxProbe = WorkspaceWindowRestorationResolver
             .resolve(state, in: model.snapshot) else {
             Issue.record("updated target should still require a probe")
             return

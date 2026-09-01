@@ -20,9 +20,9 @@ use surface::{CellStyle, CursorShape, Damage, GridSize, Rgb, SurfaceFrame, Surfa
 use workspace::{
     AppearanceSettingsDraft, ConfiguredSshHost, CursorStyle, HerdrSessionState,
     HostConnectionState, HostItem, KeyEvent as InputKeyEvent, KeyInput, KwtProjectAction,
-    Modifiers as InputModifiers, MouseAction, MouseButton, MouseInput, NamedKey, SessionName,
-    SessionSelection, SshHostDraft, SshPromptRequest, TerminalSettingsDraft, TerminalTheme,
-    Workspace, WorkspaceContent, WorkspaceEvent,
+    KwtTmuxAttachMode, Modifiers as InputModifiers, MouseAction, MouseButton, MouseInput, NamedKey,
+    SessionName, SessionSelection, SshHostDraft, SshPromptRequest, TerminalSettingsDraft,
+    TerminalTheme, Workspace, WorkspaceContent, WorkspaceEvent,
 };
 
 pub const WINDOW_TITLE: &str = "Ghosthub";
@@ -996,6 +996,7 @@ struct WorktreeOpenTarget {
     generation: Option<String>,
     session_name: String,
     tmux_socket_name: Option<String>,
+    tmux_attach_mode: KwtTmuxAttachMode,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1389,6 +1390,14 @@ const fn can_kill_worktree(
         } else {
             matches!(session, WorktreeSessionPresence::Discovered)
         }
+}
+
+const fn can_open_directory_workspace(
+    is_presented: bool,
+    attach_mode: KwtTmuxAttachMode,
+    kwt_open_available: bool,
+) -> bool {
+    is_presented || (matches!(attach_mode, KwtTmuxAttachMode::Direct) && kwt_open_available)
 }
 
 fn owns_created_worktree_navigation(
@@ -1827,6 +1836,7 @@ impl RootView {
             target.generation.as_deref(),
             &target.session_name,
             target.tmux_socket_name.as_deref(),
+            target.tmux_attach_mode,
         );
         if let Err(error) = result {
             self.diagnostic = Some(error.to_string());
@@ -2578,6 +2588,7 @@ impl RootView {
                 generation,
                 &target.open.session_name,
                 target.open.tmux_socket_name.as_deref(),
+                target.open.tmux_attach_mode,
             )
         } else {
             target.authority = None;
@@ -2759,6 +2770,7 @@ impl RootView {
                 generation,
                 &open.session_name,
                 open.tmux_socket_name.as_deref(),
+                open.tmux_attach_mode,
             ) {
                 Ok(operation_id) => {
                     if let Some(ProjectDialog::RemoveWorktree { target, error, .. }) =
@@ -3435,6 +3447,7 @@ impl RootView {
                         generation: target.generation().map(str::to_owned),
                         session_name: target.session_name().to_owned(),
                         tmux_socket_name: target.tmux_socket_name().map(str::to_owned),
+                        tmux_attach_mode: target.tmux_attach_mode(),
                     };
                     let dialog_project_path = self.project_dialog.as_ref().map(|dialog| {
                         if let ProjectDialog::NewWorktree { project_path, .. } = dialog {
@@ -3471,6 +3484,7 @@ impl RootView {
                         open.generation.as_deref(),
                         &open.session_name,
                         open.tmux_socket_name.as_deref(),
+                        open.tmux_attach_mode,
                     ) {
                         self.diagnostic = Some(error.to_string());
                     } else {
@@ -7431,23 +7445,15 @@ impl RootView {
             }
             tree = tree.child(row);
             for (worktree_index, worktree) in project.worktrees().iter().enumerate() {
-                let selection = worktree
-                    .tmux_socket_name()
-                    .and_then(|socket| {
-                        worktree.generation().map(|generation| {
-                            SessionSelection::protected_worktree(
-                                host.id(),
-                                host.endpoint(),
-                                worktree.session_name(),
-                                socket,
-                                worktree.path(),
-                                generation,
-                            )
-                        })
-                    })
-                    .unwrap_or_else(|| {
-                        SessionSelection::new(host.id(), host.endpoint(), worktree.session_name())
-                    });
+                let selection = SessionSelection::kwt_workspace(
+                    host.id(),
+                    host.endpoint(),
+                    worktree.session_name(),
+                    worktree.tmux_attach_mode(),
+                    worktree.tmux_socket_name().map(str::to_owned),
+                    worktree.path(),
+                    worktree.generation().map(str::to_owned),
+                );
                 let is_active = active == Some(&selection);
                 let is_retained = retained.contains(&selection);
                 let has_generation = worktree.generation().is_some();
@@ -7467,25 +7473,33 @@ impl RootView {
                 } else {
                     WorktreeSessionPresence::Absent
                 };
-                let open_mode = worktree_open_mode(WorktreeOpenContext {
-                    authority,
-                    socket,
-                    session,
-                    presentation: if is_active || is_retained {
-                        WorktreePresentation::ActiveOrRetained
-                    } else {
-                        WorktreePresentation::Inactive
-                    },
-                    host: if host_can_attach {
-                        WorktreeHostAccess::Ready {
-                            kwt_available: host.kwt_available(),
-                        }
-                    } else {
-                        WorktreeHostAccess::Unavailable
-                    },
-                });
+                let endpoint_is_resolved = worktree.tmux_attach_mode()
+                    != KwtTmuxAttachMode::Protected
+                    || worktree.tmux_socket_name().is_some();
+                let open_mode = if endpoint_is_resolved {
+                    worktree_open_mode(WorktreeOpenContext {
+                        authority,
+                        socket,
+                        session,
+                        presentation: if is_active || is_retained {
+                            WorktreePresentation::ActiveOrRetained
+                        } else {
+                            WorktreePresentation::Inactive
+                        },
+                        host: if host_can_attach {
+                            WorktreeHostAccess::Ready {
+                                kwt_available: host.kwt_available(),
+                            }
+                        } else {
+                            WorktreeHostAccess::Unavailable
+                        },
+                    })
+                } else {
+                    WorktreeOpenMode::Disabled
+                };
                 let can_open = open_mode != WorktreeOpenMode::Disabled;
-                let can_kill = can_kill_worktree(host_can_attach, socket, session, authority);
+                let can_kill = endpoint_is_resolved
+                    && can_kill_worktree(host_can_attach, socket, session, authority);
                 let open_target = WorktreeOpenTarget {
                     host_id: host.id().to_owned(),
                     endpoint: host.endpoint().to_owned(),
@@ -7496,11 +7510,13 @@ impl RootView {
                     generation: worktree.generation().map(str::to_owned),
                     session_name: worktree.session_name().to_owned(),
                     tmux_socket_name: worktree.tmux_socket_name().map(str::to_owned),
+                    tmux_attach_mode: worktree.tmux_attach_mode(),
                 };
                 let repair_open_target =
                     (open_mode == WorktreeOpenMode::RepairOrOpen).then(|| open_target.clone());
                 let remove_target = (!worktree.is_main()
                     && worktree.generation().is_some()
+                    && endpoint_is_resolved
                     && host.connection() == HostConnectionState::Ready
                     && host.kwt_available()
                     && host.kwt_diagnostic().is_none())
@@ -7562,13 +7578,22 @@ impl RootView {
             );
         }
         for (index, workspace) in host.directory_workspaces().iter().enumerate() {
-            let selection =
-                SessionSelection::new(host.id(), host.endpoint(), workspace.session_name());
+            let selection = SessionSelection::kwt_workspace(
+                host.id(),
+                host.endpoint(),
+                workspace.session_name(),
+                workspace.tmux_attach_mode(),
+                workspace.tmux_socket_name().map(str::to_owned),
+                workspace.path(),
+                None,
+            );
             let is_active = active == Some(&selection);
             let is_retained = retained.contains(&selection);
-            let can_open = is_active
-                || is_retained
-                || (workspace.session_available() && host.accepts_session_actions());
+            let can_open = can_open_directory_workspace(
+                is_active || is_retained,
+                workspace.tmux_attach_mode(),
+                host.accepts_session_actions() && host.kwt_available(),
+            );
             let can_kill = workspace.session_available() && host.accepts_session_actions();
             rows.push(Self::worktree_row(
                 host_index,
@@ -8447,8 +8472,8 @@ fn active_session_selection(content: &WorkspaceContent) -> Option<SessionSelecti
 }
 
 fn host_owns_worktree_presentation(host: &HostItem, selection: &SessionSelection) -> bool {
-    if selection.tmux_socket_name().is_some() {
-        host.kwt_owns_protected_presentation(selection)
+    if selection.tmux_attach_mode().is_some() {
+        host.kwt_owns_workspace_presentation(selection)
     } else {
         selection.host_id() == host.id()
             && selection.endpoint() == host.endpoint()
@@ -9484,10 +9509,11 @@ mod tests {
         advance_settings_focus, appearance_draft_is_persistable, appearance_preview_color,
         application_navigation_width, apply_new_worktree_failure, apply_worktree_removal_failure,
         available_herdr_row_actions, can_create_worktree, can_kill_worktree,
-        canonical_terminal_key_with, chrome_palette_for_terminal_theme, clear_terminal_input_state,
-        clears_after_input_delivery, clears_when_input_queue_is_empty, coalesce_last_resize,
-        coalesce_last_wheel, focused_settings_detail, has_ambiguous_worktree_source,
-        herdr_row_actions, herdr_session_menu_actions, host_header_action, host_landing_text,
+        can_open_directory_workspace, canonical_terminal_key_with,
+        chrome_palette_for_terminal_theme, clear_terminal_input_state, clears_after_input_delivery,
+        clears_when_input_queue_is_empty, coalesce_last_resize, coalesce_last_wheel,
+        focused_settings_detail, has_ambiguous_worktree_source, herdr_row_actions,
+        herdr_session_menu_actions, host_header_action, host_landing_text,
         input_queue_has_capacity, is_toggle_sidebar_shortcut, kill_confirmation_description,
         kill_confirmation_title, kwt_operation_failure_owns_dialog, named_key,
         new_session_validation, normalize_cell_width, owns_created_worktree_navigation,
@@ -9507,9 +9533,9 @@ mod tests {
     use workspace::{
         AppearanceSettingsDraft, CursorStyle, HerdrSessionItem, HerdrSessionState,
         HostConnectionState, HostDiagnostic, HostItem, KeyEvent, KeyInput, KwtBranchItem,
-        KwtPullRequestItem, Modifiers, MouseAction, MouseButton, MouseInput, NamedKey, ProjectItem,
-        SessionItem, SessionSelection, SshHostDraft, TerminalSettingsDraft, TerminalTheme,
-        WorkspaceContent, WorkspaceSnapshot, WorktreeItem,
+        KwtPullRequestItem, KwtTmuxAttachMode, Modifiers, MouseAction, MouseButton, MouseInput,
+        NamedKey, ProjectItem, SessionItem, SessionSelection, SshHostDraft, TerminalSettingsDraft,
+        TerminalTheme, WorkspaceContent, WorkspaceSnapshot, WorktreeItem,
     };
 
     #[test]
@@ -9808,6 +9834,15 @@ mod tests {
     }
 
     #[test]
+    fn stopped_direct_directory_workspaces_can_open_through_kwt() {
+        assert!(can_open_directory_workspace(
+            false,
+            KwtTmuxAttachMode::Direct,
+            true,
+        ));
+    }
+
+    #[test]
     fn retained_worktrees_reactivate_without_current_host_or_kwt_authority() {
         for (authority, socket) in [
             (WorktreeAuthority::Generation, WorktreeSocket::Default),
@@ -10023,6 +10058,7 @@ mod tests {
                     generation: Some("11111111111111111111111111111111".to_owned()),
                     session_name: "widget-topic".to_owned(),
                     tmux_socket_name: None,
+                    tmux_attach_mode: KwtTmuxAttachMode::Direct,
                 },
                 project_name: "widget".to_owned(),
                 branch: "topic".to_owned(),
@@ -10496,7 +10532,7 @@ mod tests {
                         true,
                         None,
                         "project-main",
-                        None,
+                        (None, KwtTmuxAttachMode::Direct),
                         true,
                     ),
                     WorktreeItem::new(
@@ -10505,7 +10541,7 @@ mod tests {
                         false,
                         None,
                         "custom-socket",
-                        Some("project-socket".to_owned()),
+                        (Some("project-socket".to_owned()), KwtTmuxAttachMode::Direct),
                         false,
                     ),
                 ],
@@ -10548,19 +10584,23 @@ mod tests {
                     false,
                     Some("0123456789abcdef0123456789abcdef".to_owned()),
                     "project-pr-17",
-                    Some("kwt-pr-0123456789abcdef".to_owned()),
+                    (
+                        Some("kwt-pr-0123456789abcdef".to_owned()),
+                        KwtTmuxAttachMode::Protected,
+                    ),
                     false,
                 )],
             )],
             Vec::new(),
         );
-        let active = SessionSelection::protected_worktree(
+        let active = SessionSelection::kwt_workspace(
             "wsl",
             "Ubuntu",
             "project-pr-17",
-            "kwt-pr-0123456789abcdef",
+            KwtTmuxAttachMode::Protected,
+            Some("kwt-pr-0123456789abcdef".to_owned()),
             "/repos/project-pr",
-            "0123456789abcdef0123456789abcdef",
+            Some("0123456789abcdef0123456789abcdef".to_owned()),
         );
         let rows = tree_sessions(&host, Some(&active), &[]);
 
@@ -10586,7 +10626,10 @@ mod tests {
                             false,
                             Some("0123456789abcdef0123456789abcdef".to_owned()),
                             "project-pr-17",
-                            Some("kwt-pr-replacement".to_owned()),
+                            (
+                                Some("kwt-pr-replacement".to_owned()),
+                                KwtTmuxAttachMode::Protected,
+                            ),
                             false,
                         )],
                     )],

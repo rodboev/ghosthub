@@ -381,7 +381,7 @@ enum WorkspaceRestorationResolution: Equatable, Sendable {
         selection: WorkspaceSelection,
         presentation: WorkspaceRestoredPresentation?
     )
-    case needsProtectedProbe(
+    case needsExactTmuxProbe(
         selection: WorkspaceSelection,
         tmux: WorkspaceTmuxSessionSelection
     )
@@ -607,13 +607,14 @@ enum WorkspaceWindowRestorationResolver {
             return .pending(selection: selection)
         }
 
-        if tmuxSelection.tmuxAttachMode == .protected {
-            guard owner != nil
-            else { return .pending(selection: selection) }
-            return .needsProtectedProbe(
+        if tmuxSelection.socketName != nil {
+            return .needsExactTmuxProbe(
                 selection: selection,
                 tmux: tmuxSelection
             )
+        }
+        if tmuxSelection.tmuxAttachMode == .protected {
+            return .pending(selection: selection)
         }
         guard host.tmuxSessions.contains(where: {
             $0.name == tmux.sessionName
