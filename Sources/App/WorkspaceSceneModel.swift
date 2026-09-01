@@ -2691,6 +2691,11 @@ final class WorkspaceSceneModel: ObservableObject {
         ) else {
             throw KwtWorktreeError.removalIdentityUnavailable
         }
+        guard worktree.tmuxAttachMode != .protected
+            || worktree.tmuxSocketName != nil
+        else {
+            throw KwtWorktreeError.removalIdentityUnavailable
+        }
         let changes: WorktreeChangeSummary
         do {
             try await ensureRemoteKwtForOperation(hostID: project.hostID)
