@@ -1395,12 +1395,14 @@ const fn can_kill_worktree(
 const fn can_open_directory_workspace(
     is_presented: bool,
     attach_mode: KwtTmuxAttachMode,
-    direct_attach_available: bool,
+    socket: WorktreeSocket,
+    session_available: bool,
     kwt_open_available: bool,
 ) -> bool {
     is_presented
         || (matches!(attach_mode, KwtTmuxAttachMode::Direct)
-            && (direct_attach_available || kwt_open_available))
+            && ((matches!(socket, WorktreeSocket::Default) && session_available)
+                || kwt_open_available))
 }
 
 fn owns_created_worktree_navigation(
@@ -7595,6 +7597,11 @@ impl RootView {
             let can_open = can_open_directory_workspace(
                 is_active || is_retained,
                 workspace.tmux_attach_mode(),
+                if workspace.tmux_socket_name().is_some() {
+                    WorktreeSocket::Custom
+                } else {
+                    WorktreeSocket::Default
+                },
                 workspace.session_available() && host.accepts_session_actions(),
                 host.kwt_available() && host.accepts_session_actions(),
             );
@@ -9842,24 +9849,42 @@ mod tests {
         assert!(can_open_directory_workspace(
             false,
             KwtTmuxAttachMode::Direct,
+            WorktreeSocket::Default,
             true,
             false,
         ));
         assert!(can_open_directory_workspace(
             false,
             KwtTmuxAttachMode::Direct,
+            WorktreeSocket::Default,
             false,
             true,
         ));
         assert!(!can_open_directory_workspace(
             false,
             KwtTmuxAttachMode::Direct,
+            WorktreeSocket::Default,
             false,
             false,
         ));
         assert!(!can_open_directory_workspace(
             false,
             KwtTmuxAttachMode::Direct,
+            WorktreeSocket::Custom,
+            true,
+            false,
+        ));
+        assert!(can_open_directory_workspace(
+            false,
+            KwtTmuxAttachMode::Direct,
+            WorktreeSocket::Custom,
+            false,
+            true,
+        ));
+        assert!(can_open_directory_workspace(
+            true,
+            KwtTmuxAttachMode::Direct,
+            WorktreeSocket::Custom,
             false,
             false,
         ));
