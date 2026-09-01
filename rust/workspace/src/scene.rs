@@ -1281,12 +1281,26 @@ pub(crate) fn capture_attach_request(
                                 "directory workspace attachment mode is unsupported",
                             ));
                         }
+                        let target = context
+                            .snapshot
+                            .sessions()
+                            .iter()
+                            .find(|session| {
+                                workspace.tmux_socket_name().is_none()
+                                    && session.name() == workspace.session_name()
+                            })
+                            .map_or_else(
+                                || AttachTarget::DirectoryWorkspace {
+                                    path: workspace.path().to_owned(),
+                                    session_name: workspace.session_name().to_owned(),
+                                    tmux_socket_name: workspace
+                                        .tmux_socket_name()
+                                        .map(str::to_owned),
+                                },
+                                |session| AttachTarget::Tmux(session.identity().clone()),
+                            );
                         (
-                            AttachTarget::DirectoryWorkspace {
-                                path: workspace.path().to_owned(),
-                                session_name: workspace.session_name().to_owned(),
-                                tmux_socket_name: workspace.tmux_socket_name().map(str::to_owned),
-                            },
+                            target,
                             workspace.session_name().to_owned(),
                         )
                     } else {

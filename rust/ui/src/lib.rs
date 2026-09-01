@@ -1395,9 +1395,12 @@ const fn can_kill_worktree(
 const fn can_open_directory_workspace(
     is_presented: bool,
     attach_mode: KwtTmuxAttachMode,
+    direct_attach_available: bool,
     kwt_open_available: bool,
 ) -> bool {
-    is_presented || (matches!(attach_mode, KwtTmuxAttachMode::Direct) && kwt_open_available)
+    is_presented
+        || (matches!(attach_mode, KwtTmuxAttachMode::Direct)
+            && (direct_attach_available || kwt_open_available))
 }
 
 fn owns_created_worktree_navigation(
@@ -7592,7 +7595,8 @@ impl RootView {
             let can_open = can_open_directory_workspace(
                 is_active || is_retained,
                 workspace.tmux_attach_mode(),
-                host.accepts_session_actions() && host.kwt_available(),
+                workspace.session_available() && host.accepts_session_actions(),
+                host.kwt_available() && host.accepts_session_actions(),
             );
             let can_kill = workspace.session_available() && host.accepts_session_actions();
             rows.push(Self::worktree_row(
@@ -9834,11 +9838,30 @@ mod tests {
     }
 
     #[test]
-    fn stopped_direct_directory_workspaces_can_open_through_kwt() {
+    fn directory_workspace_open_requires_a_live_default_session_or_kwt() {
         assert!(can_open_directory_workspace(
             false,
             KwtTmuxAttachMode::Direct,
             true,
+            false,
+        ));
+        assert!(can_open_directory_workspace(
+            false,
+            KwtTmuxAttachMode::Direct,
+            false,
+            true,
+        ));
+        assert!(!can_open_directory_workspace(
+            false,
+            KwtTmuxAttachMode::Direct,
+            false,
+            false,
+        ));
+        assert!(!can_open_directory_workspace(
+            false,
+            KwtTmuxAttachMode::Direct,
+            false,
+            false,
         ));
     }
 
