@@ -828,6 +828,7 @@ struct TmuxAttachmentInfoTests {
                 port: nil,
                 platform: .windows
             )),
+            socketName: "kwt",
             workspacePath: #"C:\code\release work"#
         ).attachCommand(
             tmuxPath: #"C:\Program Files\psmux\tmux.exe"#,
@@ -849,8 +850,22 @@ struct TmuxAttachmentInfoTests {
             "& $ghosthubKwt 'open' "
                 + powerShellEncodedArgument(#"C:\code\release work"#)
         ))
-        #expect(!script.contains("has-session"))
-        #expect(!script.contains("attach-session"))
+        #expect(script.contains("'--start-session' '--json'"))
+        #expect(script.contains("ConvertFrom-Json"))
+        #expect(script.contains(
+            powerShellEncodedArgument("release work")
+        ))
+        #expect(script.contains(powerShellEncodedArgument("kwt")))
+        for argument in [
+            "-L",
+            "kwt",
+            "attach-session",
+            "-E",
+            "-t",
+            "=release work",
+        ] {
+            #expect(script.contains(powerShellEncodedArgument(argument)))
+        }
         #expect(!script.contains("exec /bin/sh"))
     }
 

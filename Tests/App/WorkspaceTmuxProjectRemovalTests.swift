@@ -2810,6 +2810,75 @@ extension WorkspaceTmuxDiscoveryTests {
     }
 
     @MainActor
+    @Test("Windows direct workspace confirms its captured endpoint")
+    func windowsDirectWorkspacePublishesCapturedEndpoint() async throws {
+        let environment = try setupRemoteEnvironment()
+        var snapshot = environment.snapshot
+        snapshot.hosts[0].platform = .windows
+        snapshot.hosts[0].sshDestination = "operator@windows.example.test"
+        snapshot.worktrees[0].path = #"C:\code\ghosthub"#
+        snapshot.worktrees[0].tmuxSessionName = "kwt-ghosthub-main"
+        snapshot.worktrees[0].tmuxSocketName = "kwt"
+        snapshot.worktrees[0].tmuxAttachMode = .direct
+        let worktree = try #require(snapshot.worktrees.first)
+        let selection = try #require(
+            WorkspaceSidebarModel.tmuxSessionSelection(for: worktree)
+        )
+        let endpointIdentity = TmuxSessionIdentity(
+            serverPID: "123",
+            sessionID: "$1",
+            createdAt: "456"
+        )
+        let leaseArguments = ["-F", "NUL"]
+        let capturedEndpointReads = Counter()
+        let surfaceStore = SceneTmuxSurfaceStoreStub()
+        let model = try makeModel(
+            database: environment.database,
+            localHostID: UUID(),
+            snapshot: snapshot,
+            nativeTmuxSurfaceStore: surfaceStore,
+            remoteTmuxPathProvider: { _, _ in
+                successfulTmuxResolution(#"C:\Tools\psmux\tmux.exe"#)
+            },
+            presentationSSHConnectionProvider: { _, _ in
+                testKwtSSHAttachment(arguments: leaseArguments)
+            },
+            tmuxExactSessionProbe: { _ in
+                Issue.record("KWT confirmation must keep the attachment route")
+                return .success(false)
+            },
+            tmuxSessionIdentityReader: { _, _ in
+                Issue.record("KWT confirmation must keep the attachment route")
+                return endpointIdentity
+            },
+            tmuxRoutedSessionIdentityReader: { captured, host, arguments in
+                #expect(captured == selection)
+                #expect(arguments == leaseArguments)
+                guard case let .ssh(info) = host else {
+                    Issue.record("Expected a Windows SSH host")
+                    return endpointIdentity
+                }
+                #expect(info.platform == .windows)
+                _ = capturedEndpointReads.increment()
+                return endpointIdentity
+            },
+            createdSessionDiscoveryDelays: [.milliseconds(1)]
+        )
+
+        model.openBorrowedTmuxSession(selection)
+        await launchActiveTmuxSurface(model, store: surfaceStore)
+        await waitUntilMainActor {
+            capturedEndpointReads.count >= 1
+        }
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(model.activeBorrowedTmuxSessionIsConnected)
+        #expect(surfaceStore.removedKeys.isEmpty)
+        #expect(model.retainedBorrowedTmuxPresentationCount == 1)
+        await model.shutdown()
+    }
+
+    @MainActor
     @Test("Direct workspace rejects a client attached to another endpoint")
     func directWorkspaceRejectsUnconfirmedEndpoint() async throws {
         let environment = try setupRemoteEnvironment()

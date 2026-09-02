@@ -12708,6 +12708,25 @@ final class WorkspaceSceneModel: ObservableObject {
             .attachmentConnectionSnapshot(presentation.handle),
             connection.routeIdentity == context.routeIdentity
         else { return .absent }
+        if case let .ssh(info) = context.host,
+           info.platform == .windows {
+            do {
+                // The Windows launch validates `kwt open --start-session`
+                // output before attaching psmux to this exact endpoint. Probe
+                // that endpoint on the same route because psmux cannot report
+                // the launched client's identity.
+                _ = try await tmuxRoutedSessionIdentityReader(
+                    context.selection,
+                    context.host,
+                    connection.arguments
+                )
+                return .present
+            } catch TmuxSessionKillError.sessionNotRunning {
+                return .absent
+            } catch {
+                return .failure(.sessionContextUnavailable)
+            }
+        }
         let attachedIdentity: TmuxSessionIdentity
         switch nativeTmuxSessionCoordinator
             .attachedSessionIdentityResolution(presentation.handle) {

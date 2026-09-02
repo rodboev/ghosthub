@@ -513,7 +513,10 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
         \(powerShellKwtResolutionPrelude(
             managedRelativePath: windowsKwtRelativePath
         ))
-        & $ghosthubKwt 'open' \(powerShellEncodedArgument(workspacePath))
+        \(windowsKwtWorkspaceAttachScript(
+            tmuxPath: tmuxPath,
+            workspacePath: workspacePath
+        ))
         exit $LASTEXITCODE
         """
         let initialAttach = shellCommand(
@@ -529,6 +532,45 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
             "ghosthub-ssh-kwt-attach",
             initialAttach,
         ])
+    }
+
+    private func windowsKwtWorkspaceAttachScript(
+        tmuxPath: String,
+        workspacePath: String
+    ) -> String {
+        guard let socketName, !socketName.isEmpty else {
+            return "& $ghosthubKwt 'open' "
+                + powerShellEncodedArgument(workspacePath)
+        }
+        let attach = windowsMuxCommand(
+            tmuxPath: tmuxPath,
+            arguments: attachArguments
+        )
+        return """
+        $ghosthubEndpointJSON = & $ghosthubKwt 'open' \(
+            powerShellEncodedArgument(workspacePath)
+        ) '--start-session' '--json'
+        $ghosthubKwtStatus = $LASTEXITCODE
+        if ($ghosthubKwtStatus -ne 0) {
+            exit $ghosthubKwtStatus
+        }
+        try {
+            $ghosthubEndpoint = $ghosthubEndpointJSON | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            Write-Error 'Ghosthub: kwt returned an invalid tmux endpoint'
+            exit 1
+        }
+        if ([string]$ghosthubEndpoint.session_name -cne \(powerShellEncodedArgument(sessionName))
+            -or [string]$ghosthubEndpoint.tmux_socket_name -cne \(
+                powerShellEncodedArgument(socketName)
+            )
+            -or [string]$ghosthubEndpoint.tmux_attach_mode -cne
+                \(powerShellEncodedArgument("direct"))) {
+            Write-Error 'Ghosthub: kwt tmux endpoint changed'
+            exit 1
+        }
+        \(attach)
+        """
     }
 
     private func windowsRemoteAttachCommand(
