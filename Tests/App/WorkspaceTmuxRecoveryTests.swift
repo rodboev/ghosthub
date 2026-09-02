@@ -1219,6 +1219,9 @@ extension WorkspaceTmuxDiscoveryTests {
                 windows: []
             ),
         ]
+        let firstProbe = BlockingGate()
+        defer { firstProbe.release() }
+        let discoveries = Counter()
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let model = try makeModel(
             database: environment.database,
@@ -1226,7 +1229,24 @@ extension WorkspaceTmuxDiscoveryTests {
             snapshot: snapshot,
             nativeTmuxSurfaceStore: surfaceStore,
             remoteTmuxPathProvider: { _, _ in successfulTmuxResolution("/usr/bin/tmux") },
-            tmuxSessionDiscovery: { _ in .success([]) },
+            tmuxSessionDiscovery: { _ in
+                switch discoveries.increment() {
+                case 1:
+                    firstProbe.wait()
+                    return .success([])
+                case 2:
+                    return .success([])
+                default:
+                    return .success([
+                        DiscoveredTmuxSession(
+                            name: sessionName,
+                            windowCount: 1,
+                            createdAt: nil,
+                            managed: true
+                        ),
+                    ])
+                }
+            },
             tmuxReconnectIntervals: [.milliseconds(1)]
         )
         let selection = WorkspaceTmuxSessionSelection(
@@ -1243,7 +1263,9 @@ extension WorkspaceTmuxDiscoveryTests {
                 == true
         )
 
+        await waitUntilMainActor { firstProbe.didStart }
         surfaceStore.surface.closeObservers.values.first?(false, 255)
+        firstProbe.release()
         await waitUntilMainActor {
             surfaceStore.requestCount == 2
                 && model.activeBorrowedTmuxSessionIsConnected
@@ -1361,6 +1383,9 @@ extension WorkspaceTmuxDiscoveryTests {
         let environment = try setupRemoteEnvironment()
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let sessionName = "kwt-ghosthub-main"
+        let firstProbe = BlockingGate()
+        defer { firstProbe.release() }
+        let discoveries = Counter()
         let model = try makeModel(
             database: environment.database,
             localHostID: environment.host.id,
@@ -1369,7 +1394,24 @@ extension WorkspaceTmuxDiscoveryTests {
             remoteTmuxPathProvider: { _, _ in
                 successfulTmuxResolution("/usr/bin/tmux")
             },
-            tmuxSessionDiscovery: { _ in .success([]) },
+            tmuxSessionDiscovery: { _ in
+                switch discoveries.increment() {
+                case 1:
+                    firstProbe.wait()
+                    return .success([])
+                case 2, 3:
+                    return .success([])
+                default:
+                    return .success([
+                        DiscoveredTmuxSession(
+                            name: sessionName,
+                            windowCount: 1,
+                            createdAt: nil,
+                            managed: true
+                        ),
+                    ])
+                }
+            },
             tmuxReconnectIntervals: [.seconds(10)]
         )
         let selection = WorkspaceTmuxSessionSelection(
@@ -1381,10 +1423,12 @@ extension WorkspaceTmuxDiscoveryTests {
         )
         model.openBorrowedTmuxSession(selection)
         await launchActiveTmuxSurface(model, store: surfaceStore)
+        await waitUntilMainActor { firstProbe.didStart }
 
         surfaceStore.surface.launchError = SceneSurfaceLaunchError.rejected
         surfaceStore.surface.launchFailureIsRetryable = true
         surfaceStore.surface.closeObservers.values.first?(false, 255)
+        firstProbe.release()
         await waitUntilMainActor {
             model.activeBorrowedTmuxRecoveryState?.isReconnecting == true
         }
@@ -1921,13 +1965,33 @@ extension WorkspaceTmuxDiscoveryTests {
         let environment = try setupRemoteEnvironment()
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let sessionName = "kwt-ghosthub-main"
+        let firstProbe = BlockingGate()
+        defer { firstProbe.release() }
+        let discoveries = Counter()
         let model = try makeModel(
             database: environment.database,
             localHostID: environment.host.id,
             snapshot: environment.snapshot,
             nativeTmuxSurfaceStore: surfaceStore,
             remoteTmuxPathProvider: { _, _ in successfulTmuxResolution("/usr/bin/tmux") },
-            tmuxSessionDiscovery: { _ in .success([]) },
+            tmuxSessionDiscovery: { _ in
+                switch discoveries.increment() {
+                case 1:
+                    firstProbe.wait()
+                    return .success([])
+                case 2:
+                    return .success([])
+                default:
+                    return .success([
+                        DiscoveredTmuxSession(
+                            name: sessionName,
+                            windowCount: 1,
+                            createdAt: nil,
+                            managed: true
+                        ),
+                    ])
+                }
+            },
             tmuxReconnectIntervals: [.milliseconds(1)]
         )
         let selection = WorkspaceTmuxSessionSelection(
@@ -1939,8 +2003,10 @@ extension WorkspaceTmuxDiscoveryTests {
         )
         model.openBorrowedTmuxSession(selection)
         await launchActiveTmuxSurface(model, store: surfaceStore)
+        await waitUntilMainActor { firstProbe.didStart }
 
         surfaceStore.surface.closeObservers.values.first?(false, 255)
+        firstProbe.release()
         await waitUntilMainActor {
             surfaceStore.requestCount == 2
                 && model.activeBorrowedTmuxSessionIsConnected

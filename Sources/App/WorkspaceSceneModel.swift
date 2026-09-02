@@ -5622,6 +5622,9 @@ final class WorkspaceSceneModel: ObservableObject {
                       $0.name == context.selection.name
                   })
             else { continue }
+            guard !Self.requiresKwtEndpointConfirmation(context) else {
+                continue
+            }
             context.phase = .attachOnly
             presentation.reconnectContext = context
             presentation.establishmentConfirmationTask?.cancel()
@@ -7609,7 +7612,7 @@ final class WorkspaceSceneModel: ObservableObject {
                 activeBorrowedTmuxRetryRequiresConfirmation,
                 retryCommand: activeBorrowedTmuxRetryCommand,
                 surface: { [weak self] in
-                    self?.protectedTmuxSurface(handle: handle)
+                    self?.publishedTmuxSurface(handle: handle)
                 },
                 onCloseRequest: { [weak self] in
                     guard let self else { return }
@@ -9830,7 +9833,7 @@ final class WorkspaceSceneModel: ObservableObject {
                     guard let self, let presentation,
                           retainedTmuxPresentations[key] === presentation
                     else { return nil }
-                    return protectedTmuxSurface(handle: presentation.handle)
+                    return publishedTmuxSurface(handle: presentation.handle)
                 },
                 handleID: { [weak presentation] in
                     presentation?.handle.id
@@ -10138,6 +10141,17 @@ final class WorkspaceSceneModel: ObservableObject {
             return nil
         }
         return nativeTmuxSessionCoordinator.surface(handle: handle)
+    }
+
+    private func publishedTmuxSurface(
+        handle: BorrowedTmuxSessionHandle
+    ) -> TerminalSurfaceView? {
+        guard let presentation = retainedTmuxPresentation(for: handle),
+              presentation.reconnectContext.map(
+                  Self.requiresKwtEndpointConfirmation
+              ) != true
+        else { return nil }
+        return protectedTmuxSurface(handle: handle)
     }
 
     private func acquireProtectedTmuxAttachmentScopeIfNeeded(
@@ -10850,6 +10864,25 @@ final class WorkspaceSceneModel: ObservableObject {
         state: ConnectionState
     ) {
         let previousState = borrowedTmuxConnectionStates[handle.id]
+        if state == .connected,
+           let presentation = retainedTmuxPresentation(for: handle),
+           let context = presentation.reconnectContext,
+           context.handleID == handle.id,
+           Self.requiresKwtEndpointConfirmation(context) {
+            // `kwt open` resolves its endpoint at execution time. Keep the
+            // surface provisional until the endpoint captured by the row is
+            // present, so an inventory race cannot publish a client attached
+            // to a different session or socket.
+            borrowedTmuxConnectionStates[handle.id] = .connecting
+            presentation.reconnectContext?.routeIdentity =
+                nativeTmuxSessionCoordinator.attachmentRouteIdentity(handle)
+            presentation.reconnectContext?.surfaceExitCode = nil
+            presentation.reconnectContext?.surfaceLaunchFailed = false
+            startEstablishmentConfirmationIfNeeded(
+                presentation: presentation
+            )
+            return
+        }
         switch state {
         case .disconnected:
             releaseProtectedTmuxAttachmentScope(handleID: handle.id)
@@ -12576,6 +12609,10 @@ final class WorkspaceSceneModel: ObservableObject {
         let initialDelays = [.zero] + createdSessionDiscoveryDelays
         let keepsProbingUntilConfirmed =
             context.selection.tmuxAttachMode == .protected
+        let requiresEndpointConfirmation = Self
+            .requiresKwtEndpointConfirmation(context)
+        let expectedConnectionState: ConnectionState =
+            requiresEndpointConfirmation ? .connecting : .connected
         let settledDelay = createdSessionDiscoveryDelays.last(where: {
             $0 > .zero
         }) ?? .seconds(4)
@@ -12595,7 +12632,8 @@ final class WorkspaceSceneModel: ObservableObject {
                 guard let self, let presentation,
                       !Task.isCancelled,
                       presentation.reconnectContext == context,
-                      borrowedTmuxConnectionStates[handle.id] == .connected
+                      borrowedTmuxConnectionStates[handle.id]
+                      == expectedConnectionState
                 else { return }
                 let outcome = await tmuxProbeOutcome(
                     for: presentation,
@@ -12603,20 +12641,41 @@ final class WorkspaceSceneModel: ObservableObject {
                 )
                 guard !Task.isCancelled,
                       presentation.reconnectContext == context,
-                      borrowedTmuxConnectionStates[handle.id] == .connected
+                      borrowedTmuxConnectionStates[handle.id]
+                      == expectedConnectionState
                 else { return }
                 if outcome == .present {
                     presentation.reconnectContext?.phase = .attachOnly
                     presentation.establishmentConfirmationTask = nil
                     releaseProtectedTmuxAttachmentScope(handleID: handle.id)
+                    if requiresEndpointConfirmation {
+                        nativeTmuxStateChanged(
+                            handle: handle,
+                            state: .connected
+                        )
+                    }
                     return
                 }
             }
-            guard let presentation,
+            guard let self, let presentation,
                   presentation.reconnectContext == context
             else { return }
             presentation.establishmentConfirmationTask = nil
+            if requiresEndpointConfirmation {
+                // The surface may be attached to the endpoint KWT resolved
+                // after the row was selected. Removing it detaches that client
+                // rather than retaining or exposing an unverified terminal.
+                invalidateBorrowedTmuxSession(presentation.selection)
+            }
         }
+    }
+
+    private static func requiresKwtEndpointConfirmation(
+        _ context: TmuxReconnectContext
+    ) -> Bool {
+        context.phase == .establishingWorkspace
+            && context.usesKwtWorkspaceCommand
+            && context.selection.tmuxAttachMode == .direct
     }
 
     private func warmConnectedTmuxSession(

@@ -2748,16 +2748,19 @@ extension WorkspaceTmuxDiscoveryTests {
     }
 
     @MainActor
-    @Test("Default-socket establishment keeps a finite probe schedule")
-    func defaultSocketEstablishmentStopsProbing() async throws {
+    @Test("Direct workspace publishes only its captured endpoint")
+    func directWorkspacePublishesCapturedEndpoint() async throws {
         let environment = try setupRemoteEnvironment()
         var snapshot = environment.snapshot
         snapshot.worktrees[0].tmuxSessionName = "kwt-ghosthub-main"
+        snapshot.worktrees[0].tmuxSocketName = "kwt-main"
+        snapshot.worktrees[0].tmuxAttachMode = .direct
         let worktree = try #require(snapshot.worktrees.first)
         let selection = try #require(
             WorkspaceSidebarModel.tmuxSessionSelection(for: worktree)
         )
-        let probes = Counter()
+        let confirmationGate = BlockingGate()
+        defer { confirmationGate.release() }
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let model = try makeModel(
             database: environment.database,
@@ -2767,19 +2770,74 @@ extension WorkspaceTmuxDiscoveryTests {
             remoteTmuxPathProvider: { _, _ in
                 successfulTmuxResolution("/usr/bin/tmux")
             },
-            tmuxSessionDiscovery: { _ in
-                _ = probes.increment()
-                return .success([])
+            tmuxExactSessionProbe: { target in
+                #expect(target.name == "kwt-ghosthub-main")
+                #expect(target.socketName == "kwt-main")
+                confirmationGate.wait()
+                return .success(true)
             },
             createdSessionDiscoveryDelays: [.milliseconds(1)]
         )
 
         model.openBorrowedTmuxSession(selection)
         await launchActiveTmuxSurface(model, store: surfaceStore)
-        await waitUntilMainActor { probes.count >= 2 }
+        await waitUntilMainActor { confirmationGate.didStart }
+        #expect(!model.activeBorrowedTmuxSessionIsConnected)
+        confirmationGate.release()
+        await waitUntilMainActor {
+            model.activeBorrowedTmuxSessionIsConnected
+        }
+
+        #expect(surfaceStore.removedKeys.isEmpty)
+        #expect(model.retainedBorrowedTmuxPresentationCount == 1)
+        await model.shutdown()
+    }
+
+    @MainActor
+    @Test("Direct workspace rejects an unconfirmed captured endpoint")
+    func directWorkspaceRejectsUnconfirmedEndpoint() async throws {
+        let environment = try setupRemoteEnvironment()
+        var snapshot = environment.snapshot
+        snapshot.worktrees[0].tmuxSessionName = "kwt-ghosthub-main"
+        snapshot.worktrees[0].tmuxSocketName = "kwt-main"
+        snapshot.worktrees[0].tmuxAttachMode = .direct
+        let worktree = try #require(snapshot.worktrees.first)
+        let selection = try #require(
+            WorkspaceSidebarModel.tmuxSessionSelection(for: worktree)
+        )
+        let probes = TmuxExactProbeResultQueue([
+            .success(false),
+            .success(false),
+        ])
+        let surfaceStore = SceneTmuxSurfaceStoreStub()
+        let model = try makeModel(
+            database: environment.database,
+            localHostID: UUID(),
+            snapshot: snapshot,
+            nativeTmuxSurfaceStore: surfaceStore,
+            remoteTmuxPathProvider: { _, _ in
+                successfulTmuxResolution("/usr/bin/tmux")
+            },
+            tmuxExactSessionProbe: { target in
+                #expect(target.name == "kwt-ghosthub-main")
+                #expect(target.socketName == "kwt-main")
+                return probes.removeFirst()
+            },
+            createdSessionDiscoveryDelays: [.milliseconds(1)]
+        )
+
+        model.openBorrowedTmuxSession(selection)
+        await launchActiveTmuxSurface(model, store: surfaceStore)
+        #expect(!model.activeBorrowedTmuxSessionIsConnected)
+        await waitUntilMainActor {
+            probes.count >= 2 && surfaceStore.removedKeys.count == 1
+        }
         try await Task.sleep(for: .milliseconds(20))
 
         #expect(probes.count == 2)
+        #expect(model.retainedBorrowedTmuxPresentationCount == 0)
+        #expect(model.activeBorrowedTmuxSelection == nil)
+        #expect(!model.activeBorrowedTmuxSessionIsConnected)
         await model.shutdown()
     }
 
