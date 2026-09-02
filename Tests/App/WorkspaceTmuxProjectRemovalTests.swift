@@ -2764,6 +2764,7 @@ extension WorkspaceTmuxDiscoveryTests {
             sessionID: "$1",
             createdAt: "456"
         )
+        let leaseArguments = ["-F", "/tmp/attachment-config"]
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let model = try makeModel(
             database: environment.database,
@@ -2775,12 +2776,20 @@ extension WorkspaceTmuxDiscoveryTests {
             remoteTmuxPathProvider: { _, _ in
                 successfulTmuxResolution("/usr/bin/tmux")
             },
+            presentationSSHConnectionProvider: { _, _ in
+                testKwtSSHAttachment(arguments: leaseArguments)
+            },
             tmuxExactSessionProbe: { _ in
                 Issue.record("KWT confirmation must use its launched client")
                 return .success(false)
             },
-            tmuxSessionIdentityReader: { captured, _ in
+            tmuxSessionIdentityReader: { _, _ in
+                Issue.record("KWT confirmation must keep the attachment route")
+                return endpointIdentity
+            },
+            tmuxRoutedSessionIdentityReader: { captured, _, arguments in
                 #expect(captured == selection)
+                #expect(arguments == leaseArguments)
                 return endpointIdentity
             },
             createdSessionDiscoveryDelays: [.milliseconds(1)]
@@ -2820,6 +2829,7 @@ extension WorkspaceTmuxDiscoveryTests {
             createdAt: "654"
         )
         let capturedEndpointReads = Counter()
+        let leaseArguments = ["-F", "/tmp/attachment-config"]
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let model = try makeModel(
             database: environment.database,
@@ -2831,12 +2841,20 @@ extension WorkspaceTmuxDiscoveryTests {
             remoteTmuxPathProvider: { _, _ in
                 successfulTmuxResolution("/usr/bin/tmux")
             },
+            presentationSSHConnectionProvider: { _, _ in
+                testKwtSSHAttachment(arguments: leaseArguments)
+            },
             tmuxExactSessionProbe: { _ in
                 Issue.record("KWT confirmation must use its launched client")
                 return .success(false)
             },
-            tmuxSessionIdentityReader: { captured, _ in
+            tmuxSessionIdentityReader: { _, _ in
+                Issue.record("KWT confirmation must keep the attachment route")
+                return capturedIdentity
+            },
+            tmuxRoutedSessionIdentityReader: { captured, _, arguments in
                 #expect(captured == selection)
+                #expect(arguments == leaseArguments)
                 _ = capturedEndpointReads.increment()
                 return capturedIdentity
             },

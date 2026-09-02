@@ -142,6 +142,9 @@ final class WorkspaceSceneModel: ObservableObject {
     typealias TmuxSessionIdentityReading = @Sendable (
         WorkspaceTmuxSessionSelection, CommandHost
     ) async throws -> TmuxSessionIdentity
+    typealias TmuxRoutedSessionIdentityReading = @Sendable (
+        WorkspaceTmuxSessionSelection, CommandHost, [String]
+    ) async throws -> TmuxSessionIdentity
     typealias TmuxSessionIdentityReviewReading = @Sendable (
         WorkspaceTmuxSessionSelection, TmuxSessionIdentity?, CommandHost
     ) async throws -> ReviewedTmuxSessionIdentity
@@ -856,6 +859,8 @@ final class WorkspaceSceneModel: ObservableObject {
     private let presentationSSHEnvironment: [String: String]
     private let tmuxSessionKiller: ReviewedTmuxSessionKilling
     private let tmuxSessionIdentityReader: TmuxSessionIdentityReading
+    private let tmuxRoutedSessionIdentityReader:
+        TmuxRoutedSessionIdentityReading
     private let tmuxSessionIdentityReviewer:
         TmuxSessionIdentityReviewReading
     private let tmuxSessionStyler: TmuxSessionStyling
@@ -1293,6 +1298,15 @@ final class WorkspaceSceneModel: ObservableObject {
                 on: host
             )
         },
+        tmuxRoutedSessionIdentityReader:
+        @escaping TmuxRoutedSessionIdentityReading = {
+            selection, host, arguments in
+            try await TmuxSessionKiller().sessionIdentity(
+                selection,
+                on: host,
+                sshConnectionArguments: arguments
+            )
+        },
         tmuxSessionIdentityReviewer:
         @escaping TmuxSessionIdentityReviewReading = {
             selection, knownIdentity, host in
@@ -1477,6 +1491,8 @@ final class WorkspaceSceneModel: ObservableObject {
         )
         self.tmuxSessionKiller = tmuxSessionKiller
         self.tmuxSessionIdentityReader = tmuxSessionIdentityReader
+        self.tmuxRoutedSessionIdentityReader =
+            tmuxRoutedSessionIdentityReader
         self.tmuxSessionIdentityReviewer = tmuxSessionIdentityReviewer
         self.tmuxSessionStyler = tmuxSessionStyler
         self.tmuxPresentationStyleProvider =
@@ -9541,18 +9557,13 @@ final class WorkspaceSceneModel: ObservableObject {
             }
             return nil
         }
-        let knownSessions = tmuxSessionsByHost[selection.hostID]
-            ?? host.tmuxSessions
-        let sessionIsDiscovered = selection.tmuxAttachMode != .protected
-            && selection.socketName == nil
-            && knownSessions.contains { $0.name == selection.name }
         let managedKwtUnavailable =
             kwtAvailabilityByHost[selection.hostID] == false
         let openWorkspace = intent == .userInitiated
             && effectiveLaunchMode == .attach
             && selection.tmuxAttachMode == .direct
             && selection.workspacePath != nil
-            && (!sessionIsDiscovered || !managedKwtUnavailable)
+            && !managedKwtUnavailable
         let protectedSessionNeedsEstablishment = intent == .userInitiated
             && effectiveLaunchMode == .attach
             && selection.tmuxAttachMode == .protected
@@ -12432,18 +12443,13 @@ final class WorkspaceSceneModel: ObservableObject {
             )
             return
         }
-        let knownSessions = tmuxSessionsByHost[selection.hostID]
-            ?? host.tmuxSessions
-        let sessionIsDiscovered = selection.tmuxAttachMode != .protected
-            && selection.socketName == nil
-            && knownSessions.contains { $0.name == selection.name }
         let managedKwtUnavailable =
             kwtAvailabilityByHost[selection.hostID] == false
         let openWorkspace = intent == .userInitiated
             && launchMode == .attach
             && selection.tmuxAttachMode == .direct
             && selection.workspacePath != nil
-            && (!sessionIsDiscovered || !managedKwtUnavailable)
+            && !managedKwtUnavailable
         let protectedSessionNeedsEstablishment = intent == .userInitiated
             && launchMode == .attach
             && selection.tmuxAttachMode == .protected
@@ -12698,6 +12704,10 @@ final class WorkspaceSceneModel: ObservableObject {
         for presentation: RetainedTmuxPresentation,
         context: TmuxReconnectContext
     ) async -> TmuxSessionProbeOutcome {
+        guard let connection = nativeTmuxSessionCoordinator
+            .attachmentConnectionSnapshot(presentation.handle),
+            connection.routeIdentity == context.routeIdentity
+        else { return .absent }
         let attachedIdentity: TmuxSessionIdentity
         switch nativeTmuxSessionCoordinator
             .attachedSessionIdentityResolution(presentation.handle) {
@@ -12712,9 +12722,10 @@ final class WorkspaceSceneModel: ObservableObject {
             return .failure(.sessionContextUnavailable)
         }
         do {
-            let capturedIdentity = try await tmuxSessionIdentityReader(
+            let capturedIdentity = try await tmuxRoutedSessionIdentityReader(
                 context.selection,
-                context.host
+                context.host,
+                connection.arguments
             )
             return capturedIdentity == attachedIdentity ? .present : .absent
         } catch TmuxSessionKillError.sessionNotRunning {

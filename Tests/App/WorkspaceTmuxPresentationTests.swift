@@ -1083,19 +1083,14 @@ extension WorkspaceTmuxDiscoveryTests {
     }
 
     @MainActor
-    @Test("a missing helper during branch listing restores direct attach")
-    func branchStatus127FallsBackToDirectAttach() async throws {
+    @Test("a missing helper uses the captured named tmux endpoint")
+    func missingHelperUsesCapturedNamedEndpoint() async throws {
         let environment = try setupRemoteEnvironment()
         var snapshot = environment.snapshot
         let sessionName = "kwt-ghosthub-main"
         snapshot.worktrees[0].tmuxSessionName = sessionName
-        snapshot.hosts[0].tmuxSessions = [
-            TmuxSessionSummary(
-                name: sessionName,
-                managed: true,
-                windows: []
-            ),
-        ]
+        snapshot.worktrees[0].tmuxSocketName = "kwt-main"
+        snapshot.worktrees[0].tmuxAttachMode = .direct
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let failure = KwtWorktreeError.commandFailed(
             host: environment.host.name,
@@ -1111,12 +1106,10 @@ extension WorkspaceTmuxDiscoveryTests {
             },
             kwtBranchLister: { _, _ in throw failure }
         )
-        let selection = WorkspaceTmuxSessionSelection(
-            hostID: environment.host.id,
-            name: sessionName,
-            worktreeID: environment.worktree.id,
-            worktreePath: environment.worktree.path,
-            tmuxAttachMode: .direct
+        let selection = try #require(
+            WorkspaceSidebarModel.tmuxSessionSelection(
+                for: snapshot.worktrees[0]
+            )
         )
 
         await #expect(throws: failure) {
@@ -1127,6 +1120,8 @@ extension WorkspaceTmuxDiscoveryTests {
 
         let command = try #require(surfaceStore.lastConfiguration?.command)
         #expect(command.contains("'attach-session'"))
+        #expect(command.contains("-L"))
+        #expect(command.contains("kwt-main"))
         #expect(!command.contains("'open'"))
         await model.shutdown()
     }

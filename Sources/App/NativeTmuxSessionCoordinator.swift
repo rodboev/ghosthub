@@ -311,17 +311,18 @@ final class NativeTmuxSessionCoordinator {
                 let sshConnection: KwtSSHConnection?
                 let sshConnectionSnapshot: SSHConnectionArgumentsSnapshot
                 if case let .ssh(info) = host {
-                    sshConnection = try await remoteConnectionProvider(
+                    let connection = try await remoteConnectionProvider(
                         hostID,
                         info
                     )
                     if let expectedRouteIdentity,
-                       sshConnection?.routeIdentity != expectedRouteIdentity {
-                        try? await sshConnection?.release()
+                       connection.routeIdentity != expectedRouteIdentity {
+                        try? await connection.release()
                         throw KwtSSHLeaseError.routeChanged
                     }
+                    sshConnection = connection
                     sshConnectionSnapshot = SSHConnectionArgumentsSnapshot(
-                        arguments: sshConnection?.arguments ?? []
+                        connection
                     )
                 } else {
                     sshConnection = nil
@@ -561,7 +562,13 @@ final class NativeTmuxSessionCoordinator {
     func attachmentRouteIdentity(
         _ handle: BorrowedTmuxSessionHandle
     ) -> String? {
-        attachments[handle.id]?.sshConnection?.routeIdentity
+        attachments[handle.id]?.sshConnectionSnapshot.routeIdentity
+    }
+
+    func attachmentConnectionSnapshot(
+        _ handle: BorrowedTmuxSessionHandle
+    ) -> SSHConnectionArgumentsSnapshot? {
+        attachments[handle.id]?.sshConnectionSnapshot
     }
 
     func hasDeferredPresentationStyle(
