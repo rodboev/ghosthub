@@ -388,11 +388,19 @@ struct TmuxAttachmentInfoTests {
     }
 
     @Test("ordinary local worktree attaches through kwt without a handoff")
-    func localWorktreeAttachesThroughKwt() {
+    func localWorktreeAttachesThroughKwt() throws {
+        let identity = try #require(KwtWorktreeOpenIdentity(
+            repository: "github.com/example/widget",
+            registrationFingerprint: "registration-fingerprint",
+            generation: "0123456789abcdef0123456789abcdef",
+            sessionName: "kwt-widget-feature",
+            tmuxAttachMode: "direct"
+        ))
         let command = TmuxAttachmentInfo(
             sessionName: "kwt-widget-feature",
             host: .local,
-            workspacePath: "/worktrees/widget's feature"
+            workspacePath: "/worktrees/widget's feature",
+            kwtWorktreeIdentity: identity
         ).attachCommand(
             tmuxPath: "/opt/homebrew/bin/tmux",
             kwtPath: "/Applications/Ghosthub.app/Contents/Helpers/kwt"
@@ -403,9 +411,28 @@ struct TmuxAttachmentInfoTests {
         ))
         #expect(command.contains("open"))
         #expect(command.contains("/worktrees/widget"))
+        #expect(command.contains("--expected-repository"))
+        #expect(command.contains("github.com/example/widget"))
+        #expect(command.contains("--expected-registration"))
+        #expect(command.contains("registration-fingerprint"))
+        #expect(command.contains("--expected-generation"))
+        #expect(command.contains("0123456789abcdef0123456789abcdef"))
+        #expect(command.contains("--expected-session"))
+        #expect(command.contains("kwt-widget-feature"))
         #expect(command.contains("exec"))
         #expect(!command.contains("--start-session"))
         #expect(!command.contains("attach-session"))
+    }
+
+    @Test("guarded worktree open accepts only direct attachment mode")
+    func guardedWorktreeOpenRequiresDirectMode() {
+        #expect(KwtWorktreeOpenIdentity(
+            repository: "github.com/example/widget",
+            registrationFingerprint: "registration-fingerprint",
+            generation: "0123456789abcdef0123456789abcdef",
+            sessionName: "kwt-widget-feature",
+            tmuxAttachMode: "protected"
+        ) == nil)
     }
 
     @Test("existing local worktrees receive built-in theme defaults")
@@ -847,7 +874,8 @@ struct TmuxAttachmentInfoTests {
         ))
         #expect(!script.contains("Get-Command kwt.exe"))
         #expect(script.contains(
-            "& $ghosthubKwt 'open' "
+            "& $ghosthubKwt "
+                + powerShellEncodedArgument("open") + " "
                 + powerShellEncodedArgument(#"C:\code\release work"#)
         ))
         #expect(script.contains("'--start-session' '--json'"))

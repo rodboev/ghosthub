@@ -2792,6 +2792,7 @@ enum AttachTarget {
         repository: String,
         registration_fingerprint: String,
         path: String,
+        generation: Option<String>,
         session_name: String,
         identity: session::SessionIdentity,
     },
@@ -3085,7 +3086,10 @@ impl AttachRequest {
             );
         }
         if let AttachTarget::DiscoveredWorktree {
-            path, session_name, ..
+            path,
+            generation,
+            session_name,
+            ..
         } = &self.target
         {
             return SessionSelection::kwt_workspace(
@@ -3095,7 +3099,7 @@ impl AttachRequest {
                 host::KwtTmuxAttachMode::Direct,
                 None,
                 path,
-                None,
+                generation.clone(),
             );
         }
         if let AttachTarget::DirectoryWorkspace {

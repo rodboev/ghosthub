@@ -1141,36 +1141,39 @@ fn direct_worktree_attach_target(
     session_name: &str,
     tmux_socket_name: Option<&str>,
 ) -> Result<AttachTarget, WorkspaceError> {
-    if let Some(generation) = generation {
-        return Ok(AttachTarget::Worktree {
+    let session = tmux_socket_name
+        .is_none()
+        .then(|| {
+            snapshot
+                .sessions()
+                .iter()
+                .find(|session| session.name() == session_name)
+        })
+        .flatten();
+    if let Some(session) = session {
+        return Ok(AttachTarget::DiscoveredWorktree {
             repository: repository.to_owned(),
             registration_fingerprint: registration_fingerprint.to_owned(),
             path: path.to_owned(),
-            generation: generation.to_owned(),
+            generation: generation.map(str::to_owned),
             session_name: session_name.to_owned(),
-            tmux_socket_name: tmux_socket_name.map(str::to_owned),
+            identity: session.identity().clone(),
         });
     }
-    if tmux_socket_name.is_some() {
-        return Err(WorkspaceError::new(
-            "generationless worktree endpoint is unsupported",
-        ));
-    }
-    let session = snapshot
-        .sessions()
-        .iter()
-        .find(|session| session.name() == session_name)
-        .ok_or_else(|| {
-            WorkspaceError::new(
-                "generationless worktree session is not in the current tmux inventory",
-            )
-        })?;
-    Ok(AttachTarget::DiscoveredWorktree {
+    let Some(generation) = generation else {
+        return Err(WorkspaceError::new(if tmux_socket_name.is_some() {
+            "generationless worktree endpoint is unsupported"
+        } else {
+            "generationless worktree session is not in the current tmux inventory"
+        }));
+    };
+    Ok(AttachTarget::Worktree {
         repository: repository.to_owned(),
         registration_fingerprint: registration_fingerprint.to_owned(),
         path: path.to_owned(),
+        generation: generation.to_owned(),
         session_name: session_name.to_owned(),
-        identity: session.identity().clone(),
+        tmux_socket_name: tmux_socket_name.map(str::to_owned),
     })
 }
 

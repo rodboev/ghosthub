@@ -1372,7 +1372,8 @@ const fn worktree_open_mode(context: WorktreeOpenContext) -> WorktreeOpenMode {
         WorktreeOpenMode::RepairOrOpen
     } else if matches!(context.attach_mode, KwtTmuxAttachMode::Direct)
         && matches!(context.authority, WorktreeAuthority::Generation)
-        && matches!(context.socket, WorktreeSocket::Custom)
+        && (matches!(context.socket, WorktreeSocket::Custom)
+            || matches!(context.session, WorktreeSessionPresence::Discovered))
     {
         WorktreeOpenMode::DirectTmux
     } else if matches!(context.authority, WorktreeAuthority::Generationless)
@@ -9876,13 +9877,26 @@ mod tests {
     }
 
     #[test]
-    fn direct_named_worktrees_attach_without_kwt() {
+    fn direct_worktrees_attach_without_kwt_when_the_endpoint_is_known() {
         assert_eq!(
             worktree_open_mode(WorktreeOpenContext {
                 attach_mode: KwtTmuxAttachMode::Direct,
                 authority: WorktreeAuthority::Generation,
                 socket: WorktreeSocket::Custom,
                 session: WorktreeSessionPresence::Absent,
+                presentation: WorktreePresentation::Inactive,
+                host: WorktreeHostAccess::Ready {
+                    kwt_available: false,
+                },
+            }),
+            WorktreeOpenMode::DirectTmux
+        );
+        assert_eq!(
+            worktree_open_mode(WorktreeOpenContext {
+                attach_mode: KwtTmuxAttachMode::Direct,
+                authority: WorktreeAuthority::Generation,
+                socket: WorktreeSocket::Default,
+                session: WorktreeSessionPresence::Discovered,
                 presentation: WorktreePresentation::Inactive,
                 host: WorktreeHostAccess::Ready {
                     kwt_available: false,

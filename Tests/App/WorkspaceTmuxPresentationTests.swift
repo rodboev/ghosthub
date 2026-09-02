@@ -733,10 +733,11 @@ extension WorkspaceTmuxDiscoveryTests {
     @Test("explicit reselection attaches a replaced worktree's session")
     func explicitReselectionAttachesReplacedSession() throws {
         let environment = try setupStandardEnvironment()
+        let originalGeneration = "0123456789abcdef0123456789abcdef"
+        let replacementGeneration = "fedcba9876543210fedcba9876543210"
         var snapshot = environment.snapshot
         snapshot.worktrees[0].tmuxSessionName = "editor"
-        snapshot.worktrees[0].generation =
-            "fedcba9876543210fedcba9876543210"
+        snapshot.worktrees[0].generation = originalGeneration
         let model = try makeModel(
             database: environment.database,
             localHostID: environment.host.id,
@@ -748,15 +749,18 @@ extension WorkspaceTmuxDiscoveryTests {
             name: "editor",
             worktreeID: environment.worktree.id,
             worktreePath: environment.worktree.path,
-            worktreeGeneration: "0123456789abcdef0123456789abcdef",
+            worktreeGeneration: originalGeneration,
             tmuxAttachMode: .direct
         )
         model.openBorrowedTmuxSession(observed)
         #expect(
             model.activeBorrowedTmuxSelection?.worktreeGeneration
-                == "0123456789abcdef0123456789abcdef"
+                == originalGeneration
         )
 
+        var replacementSnapshot = model.snapshot
+        replacementSnapshot.worktrees[0].generation = replacementGeneration
+        model.snapshot = replacementSnapshot
         var reselection = model.selection
         reselection.select(
             .worktree(environment.worktree.id),
@@ -766,7 +770,7 @@ extension WorkspaceTmuxDiscoveryTests {
 
         #expect(
             model.activeBorrowedTmuxSelection?.worktreeGeneration
-                == "fedcba9876543210fedcba9876543210"
+                == replacementGeneration
         )
         #expect(model.activeBorrowedTmuxLaunchMode == .attach)
     }
@@ -793,11 +797,15 @@ extension WorkspaceTmuxDiscoveryTests {
         replacementGeneration: String
     ) async throws {
         let environment = try setupStandardEnvironment()
+        let originalGeneration = "0123456789abcdef0123456789abcdef"
+        var snapshot = environment.snapshot
+        snapshot.worktrees[0].tmuxSessionName = "kwt-ghosthub-main"
+        snapshot.worktrees[0].generation = originalGeneration
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let model = try makeModel(
             database: environment.database,
             localHostID: environment.host.id,
-            snapshot: environment.snapshot,
+            snapshot: snapshot,
             nativeTmuxSurfaceStore: surfaceStore,
             nativeTmuxPathProvider: { successfulTmuxResolution("/usr/bin/tmux") }
         )
@@ -806,7 +814,7 @@ extension WorkspaceTmuxDiscoveryTests {
             name: "kwt-ghosthub-main",
             worktreeID: environment.worktree.id,
             worktreePath: environment.worktree.path,
-            worktreeGeneration: "0123456789abcdef0123456789abcdef",
+            worktreeGeneration: originalGeneration,
             tmuxAttachMode: .direct
         )
         let other = WorkspaceTmuxSessionSelection(
@@ -828,6 +836,11 @@ extension WorkspaceTmuxDiscoveryTests {
         replacement.name = replacementName
         replacement.socketName = replacementSocket
         replacement.worktreeGeneration = replacementGeneration
+        var replacementSnapshot = model.snapshot
+        replacementSnapshot.worktrees[0].tmuxSessionName = replacementName
+        replacementSnapshot.worktrees[0].tmuxSocketName = replacementSocket
+        replacementSnapshot.worktrees[0].generation = replacementGeneration
+        model.snapshot = replacementSnapshot
         model.openBorrowedTmuxSession(replacement)
         await waitUntilMainActor {
             model.prepareActiveBorrowedTmuxSurface()
@@ -908,6 +921,8 @@ extension WorkspaceTmuxDiscoveryTests {
         var snapshot = environment.snapshot
         let sessionName = "kwt-ghosthub-main"
         snapshot.worktrees[0].tmuxSessionName = sessionName
+        snapshot.worktrees[0].generation =
+            "0123456789abcdef0123456789abcdef"
         snapshot.hosts[0].tmuxSessions = [
             TmuxSessionSummary(
                 name: sessionName,
@@ -950,12 +965,10 @@ extension WorkspaceTmuxDiscoveryTests {
             configuredHosts.eraseToAnyPublisher(),
             startServices: true
         )
-        let selection = WorkspaceTmuxSessionSelection(
-            hostID: environment.host.id,
-            name: sessionName,
-            worktreeID: environment.worktree.id,
-            worktreePath: environment.worktree.path,
-            tmuxAttachMode: .direct
+        let selection = try #require(
+            WorkspaceSidebarModel.tmuxSessionSelection(
+                for: snapshot.worktrees[0]
+            )
         )
 
         await waitUntilMainActor {
@@ -979,6 +992,8 @@ extension WorkspaceTmuxDiscoveryTests {
         var snapshot = environment.snapshot
         let sessionName = "kwt-ghosthub-main"
         snapshot.worktrees[0].tmuxSessionName = sessionName
+        snapshot.worktrees[0].generation =
+            "0123456789abcdef0123456789abcdef"
         snapshot.hosts[0].tmuxSessions = [
             TmuxSessionSummary(
                 name: sessionName,
@@ -1015,12 +1030,10 @@ extension WorkspaceTmuxDiscoveryTests {
             configuredHosts.eraseToAnyPublisher(),
             startServices: true
         )
-        let selection = WorkspaceTmuxSessionSelection(
-            hostID: environment.host.id,
-            name: sessionName,
-            worktreeID: environment.worktree.id,
-            worktreePath: environment.worktree.path,
-            tmuxAttachMode: .direct
+        let selection = try #require(
+            WorkspaceSidebarModel.tmuxSessionSelection(
+                for: snapshot.worktrees[0]
+            )
         )
 
         await waitUntilMainActor {
@@ -1044,6 +1057,8 @@ extension WorkspaceTmuxDiscoveryTests {
         var snapshot = environment.snapshot
         let sessionName = "kwt-ghosthub-main"
         snapshot.worktrees[0].tmuxSessionName = sessionName
+        snapshot.worktrees[0].generation =
+            "0123456789abcdef0123456789abcdef"
         snapshot.hosts[0].tmuxSessions = [
             TmuxSessionSummary(
                 name: sessionName,
@@ -1062,12 +1077,10 @@ extension WorkspaceTmuxDiscoveryTests {
             },
             kwtRemoteProvisioner: { _ in throw CancellationError() }
         )
-        let selection = WorkspaceTmuxSessionSelection(
-            hostID: environment.host.id,
-            name: sessionName,
-            worktreeID: environment.worktree.id,
-            worktreePath: environment.worktree.path,
-            tmuxAttachMode: .direct
+        let selection = try #require(
+            WorkspaceSidebarModel.tmuxSessionSelection(
+                for: snapshot.worktrees[0]
+            )
         )
 
         await #expect(throws: CancellationError.self) {
@@ -1184,6 +1197,8 @@ extension WorkspaceTmuxDiscoveryTests {
         var snapshot = environment.snapshot
         let sessionName = "kwt-ghosthub-main"
         snapshot.worktrees[0].tmuxSessionName = sessionName
+        snapshot.worktrees[0].generation =
+            "0123456789abcdef0123456789abcdef"
         snapshot.hosts[0].tmuxSessions = [
             TmuxSessionSummary(
                 name: sessionName,
@@ -1199,12 +1214,10 @@ extension WorkspaceTmuxDiscoveryTests {
             nativeTmuxSurfaceStore: surfaceStore,
             remoteTmuxPathProvider: { _, _ in successfulTmuxResolution("/usr/bin/tmux") }
         )
-        let selection = WorkspaceTmuxSessionSelection(
-            hostID: environment.host.id,
-            name: sessionName,
-            worktreeID: environment.worktree.id,
-            worktreePath: environment.worktree.path,
-            tmuxAttachMode: .direct
+        let selection = try #require(
+            WorkspaceSidebarModel.tmuxSessionSelection(
+                for: snapshot.worktrees[0]
+            )
         )
 
         model.openBorrowedTmuxSession(selection)
@@ -1213,6 +1226,50 @@ extension WorkspaceTmuxDiscoveryTests {
         let command = try #require(surfaceStore.lastConfiguration?.command)
         #expect(command.contains("'open'"))
         #expect(command.contains(environment.worktree.path))
+        #expect(command.contains("'--expected-repository'"))
+        #expect(command.contains(environment.project.scopedKey))
+        #expect(command.contains("'--expected-registration'"))
+        #expect(command.contains("remote-registration"))
+        #expect(command.contains("'--expected-generation'"))
+        #expect(command.contains("0123456789abcdef0123456789abcdef"))
+        #expect(command.contains("'--expected-session'"))
+        #expect(command.contains(sessionName))
+        await model.shutdown()
+    }
+
+    @MainActor
+    @Test("replaced worktree at the same path does not launch kwt open")
+    func replacedWorktreeAtSamePathDoesNotOpen() async throws {
+        let environment = try setupStandardEnvironment()
+        var snapshot = environment.snapshot
+        snapshot.worktrees[0].tmuxSessionName = "kwt-ghosthub-main"
+        snapshot.worktrees[0].generation =
+            "fedcba9876543210fedcba9876543210"
+        let surfaceStore = SceneTmuxSurfaceStoreStub()
+        let model = try makeModel(
+            database: environment.database,
+            localHostID: environment.host.id,
+            snapshot: snapshot,
+            nativeTmuxSurfaceStore: surfaceStore,
+            nativeTmuxPathProvider: {
+                successfulTmuxResolution("/usr/bin/tmux")
+            }
+        )
+        let stale = WorkspaceTmuxSessionSelection(
+            hostID: environment.host.id,
+            name: "kwt-ghosthub-main",
+            worktreeID: environment.worktree.id,
+            workspacePath: environment.worktree.path,
+            worktreeGeneration: "0123456789abcdef0123456789abcdef",
+            tmuxAttachMode: .direct
+        )
+
+        model.openBorrowedTmuxSession(stale)
+        await Task.yield()
+
+        #expect(model.activeBorrowedTmuxSelection == nil)
+        #expect(surfaceStore.requestCount == 0)
+        await model.shutdown()
     }
 
 }

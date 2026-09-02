@@ -5779,14 +5779,16 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
         Some(WslHostSpec::available(config.clone(), executable.clone())),
     );
     let generationless_identity = session::SessionIdentity::new(100, "$1", 200);
-    let directory_identity = session::SessionIdentity::new(100, "$2", 201);
-    let stale_directory_identity = session::SessionIdentity::new(100, "$3", 202);
+    let generation_identity = session::SessionIdentity::new(100, "$2", 201);
+    let directory_identity = session::SessionIdentity::new(100, "$3", 202);
+    let stale_directory_identity = session::SessionIdentity::new(100, "$4", 203);
     let snapshot = HostSnapshot::test_fixture(
         "Ubuntu",
         "boot",
         42,
         vec![
             session::DiscoveredSession::new("project-legacy", generationless_identity.clone(), 0),
+            session::DiscoveredSession::new("project-topic", generation_identity.clone(), 0),
             session::DiscoveredSession::new("adopted", directory_identity.clone(), 0),
             session::DiscoveredSession::new("stale", stale_directory_identity, 0),
         ],
@@ -5846,11 +5848,13 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
             ref repository,
             ref registration_fingerprint,
             ref path,
+            ref generation,
             ref session_name,
             ref identity,
         } if repository == "project-id"
             && registration_fingerprint == "project-fingerprint"
             && path == "/work/project/legacy"
+            && generation.is_none()
             && session_name == "project-legacy"
             && identity == &generationless_identity
     ));
@@ -5928,6 +5932,18 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
         .first_mut()
         .expect("WSL host")
         .kwt_state = KwtState::Unavailable;
+    let attached_default = capture_attach_request(&workspace.scene, &request.selection())
+        .expect("a live default-server worktree captures its tmux identity");
+    assert!(matches!(
+        attached_default.target,
+        AttachTarget::DiscoveredWorktree {
+            ref generation,
+            ref identity,
+            ..
+        } if generation.as_deref() == Some("g7")
+            && identity == &generation_identity
+    ));
+    assert!(!attached_default.exact_worktree_attach);
     let attached_named = capture_attach_request(&workspace.scene, &direct_named_selection)
         .expect("a direct named worktree captures its exact tmux endpoint");
     assert!(matches!(

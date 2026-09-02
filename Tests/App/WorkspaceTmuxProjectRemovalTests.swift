@@ -2820,6 +2820,8 @@ extension WorkspaceTmuxDiscoveryTests {
         snapshot.worktrees[0].tmuxSessionName = "kwt-ghosthub-main"
         snapshot.worktrees[0].tmuxSocketName = "kwt"
         snapshot.worktrees[0].tmuxAttachMode = .direct
+        snapshot.worktrees[0].generation =
+            "0123456789abcdef0123456789abcdef"
         let worktree = try #require(snapshot.worktrees.first)
         let selection = try #require(
             WorkspaceSidebarModel.tmuxSessionSelection(for: worktree)
@@ -2886,6 +2888,8 @@ extension WorkspaceTmuxDiscoveryTests {
         snapshot.worktrees[0].tmuxSessionName = "kwt-ghosthub-main"
         snapshot.worktrees[0].tmuxSocketName = "kwt-main"
         snapshot.worktrees[0].tmuxAttachMode = .direct
+        snapshot.worktrees[0].generation =
+            "0123456789abcdef0123456789abcdef"
         let worktree = try #require(snapshot.worktrees.first)
         let selection = try #require(
             WorkspaceSidebarModel.tmuxSessionSelection(for: worktree)

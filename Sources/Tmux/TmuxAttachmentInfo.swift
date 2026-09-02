@@ -17,6 +17,37 @@ public struct TmuxClientSize: Equatable, Sendable {
     }
 }
 
+/// Identity captured from one direct KWT worktree inventory record.
+///
+/// KWT accepts the four stored fields as one guarded-open contract. Its open
+/// command rejects protected workspaces, so accepting only `direct` here also
+/// preserves the selected attachment mode at execution time.
+public struct KwtWorktreeOpenIdentity: Equatable, Sendable {
+    public let repository: String
+    public let registrationFingerprint: String
+    public let generation: String
+    public let sessionName: String
+
+    public init?(
+        repository: String,
+        registrationFingerprint: String,
+        generation: String,
+        sessionName: String,
+        tmuxAttachMode: String
+    ) {
+        guard !repository.isEmpty,
+              !registrationFingerprint.isEmpty,
+              !generation.isEmpty,
+              !sessionName.isEmpty,
+              tmuxAttachMode == "direct"
+        else { return nil }
+        self.repository = repository
+        self.registrationFingerprint = registrationFingerprint
+        self.generation = generation
+        self.sessionName = sessionName
+    }
+}
+
 /// An ordinary tmux client launched inside a libghostty terminal surface.
 /// Tmux owns rendering, windows, panes, history, input, and process lifetime.
 /// Ghosthub enables tmux's session mouse option before presenting the client so
@@ -26,6 +57,7 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
     public let host: CommandHost
     public let socketName: String?
     public let workspacePath: String?
+    public let kwtWorktreeIdentity: KwtWorktreeOpenIdentity?
     public let protectedWorkspacePath: String?
     public let presentationStyle: TmuxPresentationStyle?
     public var launchMode: TmuxAttachmentLaunchMode
@@ -38,6 +70,7 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
         host: CommandHost,
         socketName: String? = nil,
         workspacePath: String? = nil,
+        kwtWorktreeIdentity: KwtWorktreeOpenIdentity? = nil,
         protectedWorkspacePath: String? = nil,
         presentationStyle: TmuxPresentationStyle? = nil,
         launchMode: TmuxAttachmentLaunchMode = .attach,
@@ -49,6 +82,7 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
         self.host = host
         self.socketName = socketName
         self.workspacePath = workspacePath
+        self.kwtWorktreeIdentity = kwtWorktreeIdentity
         self.protectedWorkspacePath = protectedWorkspacePath
         self.presentationStyle = presentationStyle
         self.launchMode = launchMode
@@ -223,9 +257,18 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
                         )
                         commands.append("export PATH")
                     }
-                    let openWorkspace = [
-                        kwtPath, "open", workspacePath,
-                    ].map(shellQuotedCommandArgument).joined(separator: " ")
+                    guard let openArguments = kwtOpenArguments(
+                        workspacePath: workspacePath
+                    ) else {
+                        commands.append(
+                            "printf 'Ghosthub: KWT worktree identity changed\\n' >&2"
+                        )
+                        commands.append("exit 1")
+                        break
+                    }
+                    let openWorkspace = ([kwtPath] + openArguments)
+                        .map(shellQuotedCommandArgument)
+                        .joined(separator: " ")
                     // Let kwt create and attach with one tmux client.
                     // A detached `--start-session` phase is unsafe when the
                     // user's tmux server enables destroy-unattached.
@@ -459,18 +502,26 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
             )
         }
         let remoteOpen: String
-        if let remoteKwtCommandPrelude {
+        if let remoteKwtCommandPrelude,
+           let openArguments = kwtOpenArguments(
+               workspacePath: workspacePath
+           ) {
             let kwtOpen = remoteKwtCommandPrelude
-                + "\"$ghosthub_kwt_path\" 'open' "
-                + shellQuotedCommandArgument(workspacePath)
+                + "\"$ghosthub_kwt_path\" "
+                + openArguments.map(shellQuotedCommandArgument)
+                .joined(separator: " ")
             remoteOpen = kwtAttachWithSessionSetupCommand(
                 kwtOpen,
                 tmuxPath: tmuxPath
             )
-        } else {
+        } else if remoteKwtCommandPrelude == nil {
             remoteOpen =
                 "printf 'Ghosthub: managed kwt is unavailable\\n' >&2; "
                     + "exit 127"
+        } else {
+            remoteOpen =
+                "printf 'Ghosthub: KWT worktree identity changed\\n' >&2; "
+                    + "exit 1"
         }
         let initialBody = recordedClientTTYBody([
             "unset TMUX TMUX_PANE",
@@ -538,18 +589,23 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
         tmuxPath: String,
         workspacePath: String
     ) -> String {
+        guard let openArguments = kwtOpenArguments(
+            workspacePath: workspacePath
+        ) else {
+            return "Write-Error 'Ghosthub: KWT worktree identity changed'; exit 1"
+        }
+        let openCommand = "& $ghosthubKwt " + openArguments
+            .map(powerShellEncodedArgument)
+            .joined(separator: " ")
         guard let socketName, !socketName.isEmpty else {
-            return "& $ghosthubKwt 'open' "
-                + powerShellEncodedArgument(workspacePath)
+            return openCommand
         }
         let attach = windowsMuxCommand(
             tmuxPath: tmuxPath,
             arguments: attachArguments
         )
         return """
-        $ghosthubEndpointJSON = & $ghosthubKwt 'open' \(
-            powerShellEncodedArgument(workspacePath)
-        ) '--start-session' '--json'
+        $ghosthubEndpointJSON = \(openCommand) '--start-session' '--json'
         $ghosthubKwtStatus = $LASTEXITCODE
         if ($ghosthubKwtStatus -ne 0) {
             exit $ghosthubKwtStatus
@@ -571,6 +627,20 @@ public struct TmuxAttachmentInfo: Equatable, Sendable {
         }
         \(attach)
         """
+    }
+
+    private func kwtOpenArguments(workspacePath: String) -> [String]? {
+        var arguments = ["open", workspacePath]
+        if let identity = kwtWorktreeIdentity {
+            guard identity.sessionName == sessionName else { return nil }
+            arguments += [
+                "--expected-repository", identity.repository,
+                "--expected-registration", identity.registrationFingerprint,
+                "--expected-generation", identity.generation,
+                "--expected-session", identity.sessionName,
+            ]
+        }
+        return arguments
     }
 
     private func windowsRemoteAttachCommand(

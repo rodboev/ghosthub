@@ -9425,6 +9425,32 @@ final class WorkspaceSceneModel: ObservableObject {
         case restoreOnly
     }
 
+    private func kwtWorktreeOpenIdentity(
+        for selection: WorkspaceTmuxSessionSelection
+    ) -> KwtWorktreeOpenIdentity? {
+        guard selection.tmuxAttachMode == .direct,
+              let worktreeID = selection.worktreeID,
+              let generation = WorktreeGeneration.canonical(
+                  selection.worktreeGeneration
+              ),
+              let worktree = snapshot.worktree(id: worktreeID),
+              !worktree.isStale,
+              worktree.hostID == selection.hostID,
+              WorktreeGeneration.canonical(worktree.generation)
+              .map({ $0 == generation }) ?? true,
+              let project = snapshot.project(id: worktree.projectID),
+              !project.isStale,
+              project.hostID == selection.hostID
+        else { return nil }
+        return KwtWorktreeOpenIdentity(
+            repository: project.scopedKey,
+            registrationFingerprint: project.registrationFingerprint,
+            generation: generation,
+            sessionName: selection.name,
+            tmuxAttachMode: selection.tmuxAttachMode?.rawValue ?? ""
+        )
+    }
+
     @discardableResult
     private func presentTmuxSession(
         _ selection: WorkspaceTmuxSessionSelection,
@@ -9559,11 +9585,20 @@ final class WorkspaceSceneModel: ObservableObject {
         }
         let managedKwtUnavailable =
             kwtAvailabilityByHost[selection.hostID] == false
-        let openWorkspace = intent == .userInitiated
+        let mayOpenWorkspace = intent == .userInitiated
             && effectiveLaunchMode == .attach
             && selection.tmuxAttachMode == .direct
             && selection.workspacePath != nil
             && !managedKwtUnavailable
+        let requiresKwtWorktreeIdentity = mayOpenWorkspace
+            && selection.worktreeID != nil
+            && selection.worktreeGeneration != nil
+        let kwtWorktreeIdentity = requiresKwtWorktreeIdentity
+            ? kwtWorktreeOpenIdentity(for: selection) : nil
+        guard !requiresKwtWorktreeIdentity || kwtWorktreeIdentity != nil
+        else { return nil }
+        let openWorkspace = mayOpenWorkspace
+            && (selection.worktreeID == nil || kwtWorktreeIdentity != nil)
         let protectedSessionNeedsEstablishment = intent == .userInitiated
             && effectiveLaunchMode == .attach
             && selection.tmuxAttachMode == .protected
@@ -9584,6 +9619,7 @@ final class WorkspaceSceneModel: ObservableObject {
                 : nil,
             workingDirectory: selection.workspacePath,
             openWorkspace: openWorkspace,
+            kwtWorktreeIdentity: kwtWorktreeIdentity,
             sessionIdentity: discoveredIdentity,
             ignoresClientSize: ignoresClientSize,
             previewGridSize: previewGridSize
@@ -12445,11 +12481,26 @@ final class WorkspaceSceneModel: ObservableObject {
         }
         let managedKwtUnavailable =
             kwtAvailabilityByHost[selection.hostID] == false
-        let openWorkspace = intent == .userInitiated
+        let mayOpenWorkspace = intent == .userInitiated
             && launchMode == .attach
             && selection.tmuxAttachMode == .direct
             && selection.workspacePath != nil
             && !managedKwtUnavailable
+        let requiresKwtWorktreeIdentity = mayOpenWorkspace
+            && selection.worktreeID != nil
+            && selection.worktreeGeneration != nil
+        let kwtWorktreeIdentity = requiresKwtWorktreeIdentity
+            ? kwtWorktreeOpenIdentity(for: selection) : nil
+        guard !requiresKwtWorktreeIdentity || kwtWorktreeIdentity != nil
+        else {
+            stopTmuxReconnectWithUnableToAttach(
+                presentation,
+                "The worktree changed before it was opened."
+            )
+            return
+        }
+        let openWorkspace = mayOpenWorkspace
+            && (selection.worktreeID == nil || kwtWorktreeIdentity != nil)
         let protectedSessionNeedsEstablishment = intent == .userInitiated
             && launchMode == .attach
             && selection.tmuxAttachMode == .protected
@@ -12472,6 +12523,7 @@ final class WorkspaceSceneModel: ObservableObject {
             initialCommand: launchMode == .create ? initialCommand : nil,
             workingDirectory: selection.workspacePath,
             openWorkspace: openWorkspace,
+            kwtWorktreeIdentity: kwtWorktreeIdentity,
             sessionIdentity: presentation.reconnectExpectedIdentity,
             expectedRouteIdentity: routeIdentity,
             ignoresClientSize: isAlwaysLiveManaged

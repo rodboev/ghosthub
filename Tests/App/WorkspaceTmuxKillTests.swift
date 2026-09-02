@@ -135,6 +135,8 @@ extension WorkspaceTmuxDiscoveryTests {
         ])
         var snapshot = environment.snapshot
         snapshot.worktrees[0].tmuxSessionName = sessionName
+        snapshot.worktrees[0].generation =
+            "0123456789abcdef0123456789abcdef"
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let model = try makeModel(
             database: environment.database,
@@ -200,6 +202,8 @@ extension WorkspaceTmuxDiscoveryTests {
         )
         var snapshot = environment.snapshot
         snapshot.worktrees[0].tmuxSessionName = sessionName
+        snapshot.worktrees[0].generation =
+            "0123456789abcdef0123456789abcdef"
         snapshot.hosts[0].tmuxSessions = [
             TmuxSessionSummary(
                 name: sessionName,

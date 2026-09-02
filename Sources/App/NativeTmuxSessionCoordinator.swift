@@ -86,6 +86,7 @@ private struct NativeTmuxAttachment {
     var windowsKwtRelativePath: String?
     var socketName: String?
     var protectedWorkspacePath: String?
+    var kwtWorktreeIdentity: KwtWorktreeOpenIdentity?
     var launchMode: TmuxAttachmentLaunchMode
     var initialCommand: String?
     var workingDirectory: String?
@@ -268,6 +269,7 @@ final class NativeTmuxSessionCoordinator {
         initialCommand: String? = nil,
         workingDirectory: String? = nil,
         openWorkspace: Bool = false,
+        kwtWorktreeIdentity: KwtWorktreeOpenIdentity? = nil,
         sessionIdentity: TmuxSessionIdentity? = nil,
         expectedRouteIdentity: String? = nil,
         ignoresClientSize: Bool = false,
@@ -362,6 +364,7 @@ final class NativeTmuxSessionCoordinator {
                     initialCommand: launchMode == .create ? initialCommand : nil,
                     workingDirectory: workingDirectory,
                     openWorkspace: openWorkspace,
+                    kwtWorktreeIdentity: kwtWorktreeIdentity,
                     sessionIdentity: sessionIdentity,
                     ignoresClientSize: ignoresClientSize,
                     previewGridSize: previewGridSize,
@@ -386,6 +389,7 @@ final class NativeTmuxSessionCoordinator {
         initialCommand: String?,
         workingDirectory: String?,
         openWorkspace: Bool,
+        kwtWorktreeIdentity: KwtWorktreeOpenIdentity?,
         sessionIdentity: TmuxSessionIdentity?,
         ignoresClientSize: Bool,
         previewGridSize: TmuxGridSize?,
@@ -425,6 +429,7 @@ final class NativeTmuxSessionCoordinator {
                     : nil,
                 socketName: socketName,
                 protectedWorkspacePath: protectedWorkspacePath,
+                kwtWorktreeIdentity: kwtWorktreeIdentity,
                 launchMode: launchMode,
                 initialCommand: launchMode == .create ? initialCommand : nil,
                 workingDirectory: workingDirectory,
@@ -792,6 +797,7 @@ final class NativeTmuxSessionCoordinator {
             workspacePath: attachment.openWorkspace
                 ? attachment.workingDirectory
                 : nil,
+            kwtWorktreeIdentity: attachment.kwtWorktreeIdentity,
             protectedWorkspacePath: attachment.protectedWorkspacePath,
             presentationStyle: presentationStyle,
             launchMode: attachment.launchMode,
