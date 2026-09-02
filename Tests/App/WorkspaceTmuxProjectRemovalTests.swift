@@ -2759,31 +2759,35 @@ extension WorkspaceTmuxDiscoveryTests {
         let selection = try #require(
             WorkspaceSidebarModel.tmuxSessionSelection(for: worktree)
         )
-        let confirmationGate = BlockingGate()
-        defer { confirmationGate.release() }
+        let endpointIdentity = TmuxSessionIdentity(
+            serverPID: "123",
+            sessionID: "$1",
+            createdAt: "456"
+        )
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let model = try makeModel(
             database: environment.database,
             localHostID: UUID(),
             snapshot: snapshot,
             nativeTmuxSurfaceStore: surfaceStore,
+            nativeTmuxPaneSplitter: WorkspaceTmuxTestSupport
+                .previewPaneSplitter(identity: endpointIdentity),
             remoteTmuxPathProvider: { _, _ in
                 successfulTmuxResolution("/usr/bin/tmux")
             },
-            tmuxExactSessionProbe: { target in
-                #expect(target.name == "kwt-ghosthub-main")
-                #expect(target.socketName == "kwt-main")
-                confirmationGate.wait()
-                return .success(true)
+            tmuxExactSessionProbe: { _ in
+                Issue.record("KWT confirmation must use its launched client")
+                return .success(false)
+            },
+            tmuxSessionIdentityReader: { captured, _ in
+                #expect(captured == selection)
+                return endpointIdentity
             },
             createdSessionDiscoveryDelays: [.milliseconds(1)]
         )
 
         model.openBorrowedTmuxSession(selection)
         await launchActiveTmuxSurface(model, store: surfaceStore)
-        await waitUntilMainActor { confirmationGate.didStart }
-        #expect(!model.activeBorrowedTmuxSessionIsConnected)
-        confirmationGate.release()
         await waitUntilMainActor {
             model.activeBorrowedTmuxSessionIsConnected
         }
@@ -2794,7 +2798,7 @@ extension WorkspaceTmuxDiscoveryTests {
     }
 
     @MainActor
-    @Test("Direct workspace rejects an unconfirmed captured endpoint")
+    @Test("Direct workspace rejects a client attached to another endpoint")
     func directWorkspaceRejectsUnconfirmedEndpoint() async throws {
         let environment = try setupRemoteEnvironment()
         var snapshot = environment.snapshot
@@ -2805,23 +2809,36 @@ extension WorkspaceTmuxDiscoveryTests {
         let selection = try #require(
             WorkspaceSidebarModel.tmuxSessionSelection(for: worktree)
         )
-        let probes = TmuxExactProbeResultQueue([
-            .success(false),
-            .success(false),
-        ])
+        let capturedIdentity = TmuxSessionIdentity(
+            serverPID: "123",
+            sessionID: "$1",
+            createdAt: "456"
+        )
+        let attachedIdentity = TmuxSessionIdentity(
+            serverPID: "999",
+            sessionID: "$8",
+            createdAt: "654"
+        )
+        let capturedEndpointReads = Counter()
         let surfaceStore = SceneTmuxSurfaceStoreStub()
         let model = try makeModel(
             database: environment.database,
             localHostID: UUID(),
             snapshot: snapshot,
             nativeTmuxSurfaceStore: surfaceStore,
+            nativeTmuxPaneSplitter: WorkspaceTmuxTestSupport
+                .previewPaneSplitter(identity: attachedIdentity),
             remoteTmuxPathProvider: { _, _ in
                 successfulTmuxResolution("/usr/bin/tmux")
             },
-            tmuxExactSessionProbe: { target in
-                #expect(target.name == "kwt-ghosthub-main")
-                #expect(target.socketName == "kwt-main")
-                return probes.removeFirst()
+            tmuxExactSessionProbe: { _ in
+                Issue.record("KWT confirmation must use its launched client")
+                return .success(false)
+            },
+            tmuxSessionIdentityReader: { captured, _ in
+                #expect(captured == selection)
+                _ = capturedEndpointReads.increment()
+                return capturedIdentity
             },
             createdSessionDiscoveryDelays: [.milliseconds(1)]
         )
@@ -2830,11 +2847,12 @@ extension WorkspaceTmuxDiscoveryTests {
         await launchActiveTmuxSurface(model, store: surfaceStore)
         #expect(!model.activeBorrowedTmuxSessionIsConnected)
         await waitUntilMainActor {
-            probes.count >= 2 && surfaceStore.removedKeys.count == 1
+            capturedEndpointReads.count >= 1
+                && surfaceStore.removedKeys.count == 1
         }
         try await Task.sleep(for: .milliseconds(20))
 
-        #expect(probes.count == 2)
+        #expect(capturedEndpointReads.count == 1)
         #expect(model.retainedBorrowedTmuxPresentationCount == 0)
         #expect(model.activeBorrowedTmuxSelection == nil)
         #expect(!model.activeBorrowedTmuxSessionIsConnected)

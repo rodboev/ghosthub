@@ -93,12 +93,9 @@ struct WorkspaceTmuxDescriptor: Codable, Hashable, Sendable {
             WorkspaceTmuxOwnerDescriptor.self,
             forKey: .owner
         )
-        tmuxAttachMode = Self.persistedAttachMode(
-            try container.decodeIfPresent(
-                TmuxAttachMode.self,
-                forKey: .tmuxAttachMode
-            ),
-            owner: owner
+        tmuxAttachMode = try container.decodeIfPresent(
+            TmuxAttachMode.self,
+            forKey: .tmuxAttachMode
         )
     }
 
@@ -630,11 +627,15 @@ enum WorkspaceWindowRestorationResolver {
         if worktreeGeneration != nil, owner == nil {
             return .pending(selection: selection)
         }
-        if let owner,
-           owner.tmuxSessionName != tmux.sessionName
-           || owner.tmuxSocketName != tmux.socketName
-           || owner.tmuxAttachMode != tmux.tmuxAttachMode {
-            return .pending(selection: selection)
+        if let owner {
+            guard owner.tmuxSessionName == tmux.sessionName,
+                  owner.tmuxSocketName == tmux.socketName,
+                  tmux.tmuxAttachMode.map({
+                      owner.tmuxAttachMode == $0
+                  }) ?? true
+            else {
+                return .pending(selection: selection)
+            }
         }
         let directoryOwner: DirectoryWorkspaceSummary?
         if case let .directoryWorkspace(path) = tmux.owner {
@@ -645,7 +646,9 @@ enum WorkspaceWindowRestorationResolver {
             }
             guard directoryOwner?.tmuxSessionName == tmux.sessionName,
                   directoryOwner?.tmuxSocketName == tmux.socketName,
-                  directoryOwner?.tmuxAttachMode == tmux.tmuxAttachMode
+                  tmux.tmuxAttachMode.map({
+                      directoryOwner?.tmuxAttachMode == $0
+                  }) ?? true
             else {
                 return .pending(selection: selection)
             }
@@ -661,6 +664,8 @@ enum WorkspaceWindowRestorationResolver {
             worktreeGeneration: worktreeGeneration,
             socketName: tmux.socketName,
             tmuxAttachMode: tmux.tmuxAttachMode
+                ?? owner?.tmuxAttachMode
+                ?? directoryOwner?.tmuxAttachMode
         )
 
         if launchIntent == .openWorktree {

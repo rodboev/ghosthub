@@ -326,8 +326,8 @@ struct WorkspaceWindowStateTests {
         ) == state)
     }
 
-    @Test("legacy KWT descriptors default to direct attachment")
-    func legacyKwtDescriptorDefaultsToDirectAttachment() throws {
+    @Test("legacy KWT descriptors adopt the current owner attachment mode")
+    func legacyKwtDescriptorAdoptsCurrentOwnerAttachmentMode() throws {
         let fixture = RestorationFixture.local(
             sessionName: "editor",
             socketName: "kwt-pr-0123456789abcdef",
@@ -354,7 +354,17 @@ struct WorkspaceWindowStateTests {
             from: legacy
         )
 
-        #expect(decoded.tmux?.tmuxAttachMode == .direct)
+        guard case let .needsExactTmuxProbe(_, selection) =
+            WorkspaceWindowRestorationResolver.resolve(
+                decoded,
+                in: fixture.snapshot
+            )
+        else {
+            Issue.record("legacy restoration must use the current KWT owner")
+            return
+        }
+        #expect(selection.socketName == "kwt-pr-0123456789abcdef")
+        #expect(selection.tmuxAttachMode == .protected)
     }
 
     @Test("Herdr descriptor round-trips through scene state")

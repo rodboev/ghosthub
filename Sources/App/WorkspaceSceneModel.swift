@@ -12611,6 +12611,8 @@ final class WorkspaceSceneModel: ObservableObject {
             context.selection.tmuxAttachMode == .protected
         let requiresEndpointConfirmation = Self
             .requiresKwtEndpointConfirmation(context)
+        let requiresClientEndpointConfirmation = Self
+            .requiresKwtClientEndpointConfirmation(context)
         let expectedConnectionState: ConnectionState =
             requiresEndpointConfirmation ? .connecting : .connected
         let settledDelay = createdSessionDiscoveryDelays.last(where: {
@@ -12635,10 +12637,17 @@ final class WorkspaceSceneModel: ObservableObject {
                       borrowedTmuxConnectionStates[handle.id]
                       == expectedConnectionState
                 else { return }
-                let outcome = await tmuxProbeOutcome(
-                    for: presentation,
-                    context: context
-                )
+                let outcome = if requiresClientEndpointConfirmation {
+                    await kwtEndpointConfirmationOutcome(
+                        for: presentation,
+                        context: context
+                    )
+                } else {
+                    await tmuxProbeOutcome(
+                        for: presentation,
+                        context: context
+                    )
+                }
                 guard !Task.isCancelled,
                       presentation.reconnectContext == context,
                       borrowedTmuxConnectionStates[handle.id]
@@ -12676,6 +12685,43 @@ final class WorkspaceSceneModel: ObservableObject {
         context.phase == .establishingWorkspace
             && context.usesKwtWorkspaceCommand
             && context.selection.tmuxAttachMode == .direct
+    }
+
+    private static func requiresKwtClientEndpointConfirmation(
+        _ context: TmuxReconnectContext
+    ) -> Bool {
+        requiresKwtEndpointConfirmation(context)
+            && context.selection.socketName != nil
+    }
+
+    private func kwtEndpointConfirmationOutcome(
+        for presentation: RetainedTmuxPresentation,
+        context: TmuxReconnectContext
+    ) async -> TmuxSessionProbeOutcome {
+        let attachedIdentity: TmuxSessionIdentity
+        switch nativeTmuxSessionCoordinator
+            .attachedSessionIdentityResolution(presentation.handle) {
+        case .pending:
+            nativeTmuxSessionCoordinator.requestAttachedSessionIdentity(
+                presentation.handle
+            )
+            return .failure(.sessionContextUnavailable)
+        case let .resolved(identity):
+            attachedIdentity = identity
+        case .unavailable:
+            return .failure(.sessionContextUnavailable)
+        }
+        do {
+            let capturedIdentity = try await tmuxSessionIdentityReader(
+                context.selection,
+                context.host
+            )
+            return capturedIdentity == attachedIdentity ? .present : .absent
+        } catch TmuxSessionKillError.sessionNotRunning {
+            return .absent
+        } catch {
+            return .failure(.sessionContextUnavailable)
+        }
     }
 
     private func warmConnectedTmuxSession(
