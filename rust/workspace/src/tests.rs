@@ -1532,6 +1532,7 @@ fn retained_herdr_recovery_does_not_block_snapshots_during_discovery() {
             session_directory: "/tmp/herdr/review".to_owned(),
             socket_path: "/tmp/herdr/review/herdr.sock".to_owned(),
         },
+        exact_worktree_attach: false,
         name: "review".to_owned(),
         inventory_generation: 1,
     };
@@ -1907,6 +1908,7 @@ fn attach_request_fixture_with_runner(
         endpoint: snapshot.endpoint().clone(),
         runtime: snapshot.runtime().clone(),
         target: AttachTarget::Tmux(identity),
+        exact_worktree_attach: false,
         name: name.to_owned(),
         inventory_generation: 1,
     }
@@ -1930,6 +1932,7 @@ fn herdr_attach_request_fixture(snapshot: &HostSnapshot, name: &str) -> AttachRe
             session_directory: "/tmp/herdr/review".to_owned(),
             socket_path: "/tmp/herdr/review/herdr.sock".to_owned(),
         },
+        exact_worktree_attach: false,
         name: name.to_owned(),
         inventory_generation: 1,
     }
@@ -1951,6 +1954,7 @@ fn zellij_attach_request_fixture(snapshot: &HostSnapshot, name: &str) -> AttachR
             executable: "/usr/bin/zellij".to_owned(),
             name: name.to_owned(),
         },
+        exact_worktree_attach: false,
         name: name.to_owned(),
         inventory_generation: 1,
     }
@@ -2329,6 +2333,7 @@ fn hidden_unconfirmed_client_keeps_its_identity_and_fallback_during_terminfo_ret
         endpoint: snapshot.endpoint().clone(),
         runtime: snapshot.runtime().clone(),
         target: AttachTarget::Tmux(identity.clone()),
+        exact_worktree_attach: false,
         name: "replacement".to_owned(),
         inventory_generation: 1,
     };
@@ -2730,6 +2735,7 @@ fn detach_invalidates_fallback_authority_before_an_async_failure() {
         endpoint: snapshot.endpoint().clone(),
         runtime: snapshot.runtime().clone(),
         target: AttachTarget::Tmux(session::SessionIdentity::new(100, "$1", 200)),
+        exact_worktree_attach: false,
         name: "replacement".to_owned(),
         inventory_generation: 1,
     };
@@ -5074,6 +5080,7 @@ fn a_herdr_stop_revokes_restarts_and_the_delayed_recovery_re_drives_them() {
             session_directory: "/tmp/herdr/default".to_owned(),
             socket_path: "/tmp/herdr/default/herdr.sock".to_owned(),
         },
+        exact_worktree_attach: false,
         name: "default".to_owned(),
         inventory_generation: 1,
     };
@@ -5876,6 +5883,7 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
     )
     .expect("KWT identity grants repair-or-open authority");
     assert!(matches!(request.target, AttachTarget::Worktree { .. }));
+    assert!(!request.exact_worktree_attach);
     assert_eq!(request.name, "project-topic");
     let direct_named = capture_kwt_worktree_request(
         &workspace.scene,
@@ -5892,6 +5900,7 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
     )
     .expect("a direct named endpoint grants ordinary KWT open authority");
     assert!(matches!(direct_named.target, AttachTarget::Worktree { .. }));
+    assert!(!direct_named.exact_worktree_attach);
     let direct_named_selection = direct_named.selection();
     assert_eq!(direct_named_selection.tmux_socket_name(), Some("kwt"));
     assert_eq!(
@@ -5910,8 +5919,17 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
                 && selection.tmux_attach_mode()
                     == Some(host::KwtTmuxAttachMode::Direct)
     ));
+    workspace
+        .scene
+        .runtime
+        .hosts
+        .write()
+        .expect("host inventory")
+        .first_mut()
+        .expect("WSL host")
+        .kwt_state = KwtState::Unavailable;
     let attached_named = capture_attach_request(&workspace.scene, &direct_named_selection)
-        .expect("a live direct named worktree opens through KWT");
+        .expect("a direct named worktree captures its exact tmux endpoint");
     assert!(matches!(
         attached_named.target,
         AttachTarget::Worktree {
@@ -5923,6 +5941,16 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
             && session_name == "project-named"
             && tmux_socket_name.as_deref() == Some("kwt")
     ));
+    assert!(attached_named.exact_worktree_attach);
+    workspace
+        .scene
+        .runtime
+        .hosts
+        .write()
+        .expect("host inventory")
+        .first_mut()
+        .expect("WSL host")
+        .kwt_state = KwtState::Ready;
     let protected = capture_kwt_worktree_request(
         &workspace.scene,
         "wsl",

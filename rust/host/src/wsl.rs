@@ -360,11 +360,11 @@ impl HerdrInventory {
     }
 }
 
-/// Fresh, non-persistable authority to kill one exact live tmux session.
+/// Fresh, non-persistable identity for one exact live tmux session.
 ///
-/// The constructor is private so cached inventory cannot be promoted into
-/// destructive authority. Callers can obtain this value only from a live
-/// tmux query immediately before presenting confirmation.
+/// The constructor is private so attachment and destructive operations must
+/// first confirm the current endpoint. Callers can obtain this value only from
+/// a live tmux query.
 #[derive(Debug)]
 pub struct LiveSessionTarget {
     endpoint: WslEndpoint,
@@ -2050,6 +2050,39 @@ impl<R: CommandRunner> WslHost<R> {
         session: &DiscoveredSession,
         term: AttachTerm,
     ) -> AttachPlan {
+        self.attach_identity_plan_with_term(
+            endpoint,
+            session.name(),
+            session.identity(),
+            None,
+            term,
+        )
+    }
+
+    /// Build an attach-only plan for a freshly captured tmux endpoint.
+    #[must_use]
+    pub fn attach_live_session_plan_with_term(
+        &self,
+        target: &LiveSessionTarget,
+        term: AttachTerm,
+    ) -> AttachPlan {
+        self.attach_identity_plan_with_term(
+            target.endpoint(),
+            target.name(),
+            target.identity(),
+            target.socket_name(),
+            term,
+        )
+    }
+
+    fn attach_identity_plan_with_term(
+        &self,
+        endpoint: &WslEndpoint,
+        name: &str,
+        identity: &SessionIdentity,
+        socket_name: Option<&str>,
+        term: AttachTerm,
+    ) -> AttachPlan {
         let mut args = pinned_prefix(endpoint);
         append_tmux_environment(
             &mut args,
@@ -2058,7 +2091,9 @@ impl<R: CommandRunner> WslHost<R> {
             &[],
         );
         args.push(OsString::from(&self.config.tmux_binary));
-        let identity = session.identity();
+        if let Some(socket_name) = socket_name {
+            args.extend([OsString::from("-L"), OsString::from(socket_name)]);
+        }
         let target = format!("={}:", identity.session_id());
         let mut condition = String::from("#{&&:");
         condition.push_str(&tmux_identity_equals(
@@ -2087,8 +2122,8 @@ impl<R: CommandRunner> WslHost<R> {
         AttachPlan::attach_only(
             self.wsl_executable.as_os_str(),
             args,
-            session.name(),
-            session.identity().clone(),
+            name,
+            identity.clone(),
         )
     }
 
@@ -5853,6 +5888,35 @@ mod tests {
             .expect("plan uses a private canonical readiness path");
         assert_eq!(plan.target_name(), "widget-topic");
         assert_eq!(plan.clone(), plan);
+    }
+
+    #[test]
+    fn captured_named_session_attach_plan_uses_the_exact_socket_and_identity() {
+        let (host, _runner, endpoint, runtime) = kwt_mutation_host();
+        let identity = SessionIdentity::new(42, "$7", 99);
+        let target = LiveSessionTarget {
+            endpoint,
+            runtime,
+            name: "widget-topic".to_owned(),
+            socket_name: Some("kwt".to_owned()),
+            identity: identity.clone(),
+        };
+
+        let plan = host.attach_live_session_plan_with_term(&target, AttachTerm::Xterm256Color);
+        let args = plan
+            .args()
+            .iter()
+            .map(|argument| argument.to_string_lossy())
+            .collect::<Vec<_>>();
+
+        assert!(args.windows(2).any(|args| args == ["-L", "kwt"]));
+        assert!(args.iter().any(|argument| argument == "=$7:"));
+        assert!(
+            args.iter()
+                .any(|argument| argument == "attach-session -E -t =$7")
+        );
+        assert_eq!(plan.target_name(), "widget-topic");
+        assert_eq!(plan.identity(), &identity);
     }
 
     #[test]

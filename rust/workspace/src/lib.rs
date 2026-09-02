@@ -2634,6 +2634,7 @@ struct AttachRequest {
     endpoint: host::WslEndpoint,
     runtime: host::WslRuntimeIdentity,
     target: AttachTarget,
+    exact_worktree_attach: bool,
     name: String,
     inventory_generation: u64,
 }

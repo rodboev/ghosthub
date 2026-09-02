@@ -1376,12 +1376,20 @@ pub(crate) fn capture_attach_request(
                 )
             }
         };
+        let exact_worktree_attach = matches!(
+            &target,
+            AttachTarget::Worktree {
+                tmux_socket_name: Some(_),
+                ..
+            }
+        );
         Ok(AttachRequest {
             host_id: selection.host_id().to_owned(),
             host: context.host.clone(),
             endpoint: context.snapshot.endpoint().clone(),
             runtime: context.snapshot.runtime().clone(),
             target,
+            exact_worktree_attach,
             name,
             inventory_generation,
         })
@@ -4337,6 +4345,7 @@ pub(crate) fn run_create(
         endpoint: snapshot.endpoint().clone(),
         runtime: snapshot.runtime().clone(),
         target: AttachTarget::Tmux(session.identity().clone()),
+        exact_worktree_attach: false,
         name: session.name().to_owned(),
         inventory_generation,
     };
@@ -5441,6 +5450,7 @@ pub(crate) fn run_herdr_create(
             session_directory: session.session_directory().to_owned(),
             socket_path: session.socket_path().to_owned(),
         },
+        exact_worktree_attach: false,
         name: session.name().to_owned(),
         inventory_generation,
     };
@@ -5520,6 +5530,7 @@ pub(crate) fn run_zellij_create(
             executable: request.executable.clone(),
             name: session.name().to_owned(),
         },
+        exact_worktree_attach: false,
         name: session.name().to_owned(),
         inventory_generation,
     };
@@ -7164,23 +7175,8 @@ pub(crate) fn attach_fresh<'scene>(
                 launch_fresh_tmux(scene, request, term, &fresh, &session)?;
             (worker, snapshot, name, geometry, term)
         }
-        AttachTarget::Worktree {
-            repository,
-            registration_fingerprint,
-            path,
-            generation,
-            session_name,
-            tmux_socket_name: _,
-        } => {
-            let cancellation = CancellationToken::new();
-            let open = host::KwtWorktreeOpen::new(
-                path,
-                repository,
-                registration_fingerprint,
-                generation,
-                session_name,
-            );
-            launch_fresh_worktree(scene, request, term, &fresh, &open, &cancellation)?
+        AttachTarget::Worktree { .. } => {
+            launch_fresh_worktree_target(scene, request, term, &fresh)?
         }
         AttachTarget::DirectoryWorkspace {
             path,
@@ -7305,30 +7301,9 @@ pub(crate) fn attach_fresh_retained<'scene>(
                 &session,
             )?
         }
-        AttachTarget::Worktree {
-            repository,
-            registration_fingerprint,
-            path,
-            generation,
-            session_name,
-            tmux_socket_name: _,
-        } => {
-            let cancellation = CancellationToken::new();
-            let open = host::KwtWorktreeOpen::new(
-                path,
-                repository,
-                registration_fingerprint,
-                generation,
-                session_name,
-            );
-            let (worker, snapshot, name, geometry, _actual_term) = launch_fresh_worktree(
-                scene,
-                &resolved_request,
-                AttachTerm::Xterm,
-                &fresh,
-                &open,
-                &cancellation,
-            )?;
+        AttachTarget::Worktree { .. } => {
+            let (worker, snapshot, name, geometry, _actual_term) =
+                launch_fresh_worktree_target(scene, &resolved_request, AttachTerm::Xterm, &fresh)?;
             (worker, snapshot, name, geometry)
         }
         AttachTarget::DirectoryWorkspace {
@@ -7417,6 +7392,96 @@ pub(crate) fn launch_fresh_tmux(
     let plan = request
         .host
         .attach_plan_with_term(fresh.endpoint(), session, term);
+    let geometry = *scene
+        .terminal_geometry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let worker = TerminalWorker::attach_with_metadata(
+        &plan,
+        geometry.grid,
+        geometry.sequence,
+        geometry.pixels,
+        ClipboardPolicy::remote(scene.runtime.allow_remote_clipboard_write),
+        current_default_colors(&scene.runtime),
+        current_default_cursor_shape(&scene.runtime),
+    )
+    .map_err(|error| AttachFreshError::Host(WorkspaceError::new(error.to_string())))?;
+    Ok((
+        worker,
+        fresh.clone(),
+        plan.target_name().to_owned(),
+        geometry,
+    ))
+}
+
+fn launch_fresh_worktree_target(
+    scene: &Scene,
+    request: &AttachRequest,
+    term: AttachTerm,
+    fresh: &HostSnapshot,
+) -> Result<
+    (
+        TerminalWorker,
+        HostSnapshot,
+        String,
+        TerminalGeometry,
+        AttachTerm,
+    ),
+    AttachFreshError,
+> {
+    let AttachTarget::Worktree {
+        repository,
+        registration_fingerprint,
+        path,
+        generation,
+        session_name,
+        tmux_socket_name,
+    } = &request.target
+    else {
+        unreachable!("worktree launch requires a worktree target");
+    };
+    if request.exact_worktree_attach {
+        let socket_name = tmux_socket_name
+            .as_deref()
+            .expect("exact-socket worktree launch has a socket");
+        let (worker, snapshot, name, geometry) =
+            launch_fresh_named_worktree(scene, request, term, fresh, session_name, socket_name)?;
+        Ok((worker, snapshot, name, geometry, term))
+    } else {
+        let cancellation = CancellationToken::new();
+        let open = host::KwtWorktreeOpen::new(
+            path,
+            repository,
+            registration_fingerprint,
+            generation,
+            session_name,
+        );
+        launch_fresh_worktree(scene, request, term, fresh, &open, &cancellation)
+    }
+}
+
+fn launch_fresh_named_worktree(
+    scene: &Scene,
+    request: &AttachRequest,
+    term: AttachTerm,
+    fresh: &HostSnapshot,
+    session_name: &str,
+    socket_name: &str,
+) -> Result<(TerminalWorker, HostSnapshot, String, TerminalGeometry), AttachFreshError> {
+    let cancellation = CancellationToken::new();
+    let target = request
+        .host
+        .capture_live_session_on_socket(
+            fresh.endpoint(),
+            fresh.runtime(),
+            socket_name,
+            session_name,
+            &cancellation,
+        )
+        .map_err(|error| kwt_attachment_failure(fresh, error))?;
+    let plan = request
+        .host
+        .attach_live_session_plan_with_term(&target, term);
     let geometry = *scene
         .terminal_geometry
         .lock()
@@ -7546,6 +7611,7 @@ pub(crate) fn capture_kwt_worktree_request(
                     worktree.tmux_socket_name.as_deref(),
                 )?,
             },
+            exact_worktree_attach: false,
             name: worktree.session_name.clone(),
             inventory_generation,
         })
