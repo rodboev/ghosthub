@@ -7459,8 +7459,11 @@ impl RootView {
                     worktree.path(),
                     worktree.generation().map(str::to_owned),
                 );
-                let is_active = active == Some(&selection);
-                let is_retained = retained.contains(&selection);
+                let is_active = active
+                    .is_some_and(|active| kwt_selection_matches_presentation(&selection, active));
+                let is_retained = retained
+                    .iter()
+                    .any(|retained| kwt_selection_matches_presentation(&selection, retained));
                 let has_generation = worktree.generation().is_some();
                 let host_can_attach = host.accepts_session_actions();
                 let authority = if has_generation {
@@ -7592,8 +7595,11 @@ impl RootView {
                 workspace.path(),
                 None,
             );
-            let is_active = active == Some(&selection);
-            let is_retained = retained.contains(&selection);
+            let is_active =
+                active.is_some_and(|active| kwt_selection_matches_presentation(&selection, active));
+            let is_retained = retained
+                .iter()
+                .any(|retained| kwt_selection_matches_presentation(&selection, retained));
             let can_open = can_open_directory_workspace(
                 is_active || is_retained,
                 workspace.tmux_attach_mode(),
@@ -8490,6 +8496,20 @@ fn host_owns_worktree_presentation(host: &HostItem, selection: &SessionSelection
             && selection.endpoint() == host.endpoint()
             && host.kwt_owns_default_tmux_session(selection.session())
     }
+}
+
+fn kwt_selection_matches_presentation(
+    selection: &SessionSelection,
+    presentation: &SessionSelection,
+) -> bool {
+    selection == presentation
+        || (selection.tmux_attach_mode() == Some(KwtTmuxAttachMode::Direct)
+            && selection.tmux_socket_name().is_none()
+            && presentation.tmux_attach_mode().is_none()
+            && presentation.kind() == workspace::SessionKind::Tmux
+            && selection.host_id() == presentation.host_id()
+            && selection.endpoint() == presentation.endpoint()
+            && selection.session() == presentation.session())
 }
 
 fn tree_sessions(
@@ -9526,11 +9546,12 @@ mod tests {
         focused_settings_detail, has_ambiguous_worktree_source, herdr_row_actions,
         herdr_session_menu_actions, host_header_action, host_landing_text,
         input_queue_has_capacity, is_toggle_sidebar_shortcut, kill_confirmation_description,
-        kill_confirmation_title, kwt_operation_failure_owns_dialog, named_key,
-        new_session_validation, normalize_cell_width, owns_created_worktree_navigation,
-        pull_request_import_selector, queued_input_matches_presentation, retained_key_event_with,
-        session_action_menu_position, session_backend_id, session_creation_available,
-        session_group_visibility, session_row_element_id, ssh_host_subtitle, ssh_prompt_input_text,
+        kill_confirmation_title, kwt_operation_failure_owns_dialog,
+        kwt_selection_matches_presentation, named_key, new_session_validation,
+        normalize_cell_width, owns_created_worktree_navigation, pull_request_import_selector,
+        queued_input_matches_presentation, retained_key_event_with, session_action_menu_position,
+        session_backend_id, session_creation_available, session_group_visibility,
+        session_row_element_id, ssh_host_subtitle, ssh_prompt_input_text,
         terminal_cell_at_with_offset, terminal_font_changed, terminal_key_input,
         terminal_key_input_with_canonical, terminal_line_height, terminal_wheel_steps,
         tmux_row_actions, toggle_session_group_state, transitioned_presentation,
@@ -10481,6 +10502,26 @@ mod tests {
             Some(SessionSelection::herdr("wsl", "Ubuntu", "agent"))
         );
         assert_eq!(active_session_selection(&WorkspaceContent::Shell), None);
+    }
+
+    #[test]
+    fn default_kwt_selection_matches_its_normalized_tmux_presentation() {
+        let worktree = SessionSelection::kwt_workspace(
+            "wsl",
+            "Ubuntu",
+            "project-topic",
+            KwtTmuxAttachMode::Direct,
+            None,
+            "/work/project/topic",
+            Some("generation".to_owned()),
+        );
+        let presentation = SessionSelection::new("wsl", "Ubuntu", "project-topic");
+
+        assert!(kwt_selection_matches_presentation(&worktree, &presentation));
+        assert!(!kwt_selection_matches_presentation(
+            &worktree,
+            &SessionSelection::new("wsl", "Ubuntu", "other")
+        ));
     }
 
     #[test]

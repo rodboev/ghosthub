@@ -5786,6 +5786,7 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
     );
     let generationless_identity = session::SessionIdentity::new(100, "$1", 200);
     let directory_identity = session::SessionIdentity::new(100, "$2", 201);
+    let stale_directory_identity = session::SessionIdentity::new(100, "$3", 202);
     let snapshot = HostSnapshot::test_fixture(
         "Ubuntu",
         "boot",
@@ -5793,6 +5794,7 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
         vec![
             session::DiscoveredSession::new("project-legacy", generationless_identity.clone(), 0),
             session::DiscoveredSession::new("adopted", directory_identity.clone(), 0),
+            session::DiscoveredSession::new("stale", stale_directory_identity, 0),
         ],
     );
     *workspace.scene.runtime.host.lock().expect("published host") = Some(Published::new(
@@ -6019,7 +6021,7 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
     let directory_inventory = KwtInventory::parse(
         b"[]",
         b"[]",
-        br#"[{"name":"scratch","path":"/work/scratch","session_name":"scratch","session_live":true,"tmux_socket_name":"kwt","tmux_attach_mode":"direct"},{"name":"adopted","path":"/work/adopted","session_name":"adopted","session_live":true,"tmux_socket_name":null,"tmux_attach_mode":"direct"}]"#,
+        br#"[{"name":"scratch","path":"/work/scratch","session_name":"scratch","session_live":true,"tmux_socket_name":"kwt","tmux_attach_mode":"direct"},{"name":"adopted","path":"/work/adopted","session_name":"adopted","session_live":true,"tmux_socket_name":null,"tmux_attach_mode":"direct"},{"name":"stale","path":"/work/stale","session_name":"stale","session_live":false,"tmux_socket_name":null,"tmux_attach_mode":"direct"}]"#,
     )
     .expect("valid directory workspace inventory");
     workspace
@@ -6073,6 +6075,27 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
     assert!(matches!(
         adopted.target,
         AttachTarget::Tmux(ref identity) if identity == &directory_identity
+    ));
+    let stale = capture_attach_request(
+        &workspace.scene,
+        &SessionSelection::kwt_workspace(
+            "wsl",
+            "Ubuntu",
+            "stale",
+            host::KwtTmuxAttachMode::Direct,
+            None,
+            "/work/stale",
+            None,
+        ),
+    )
+    .expect("a stale default-server directory workspace opens through KWT");
+    assert!(matches!(
+        stale.target,
+        AttachTarget::DirectoryWorkspace {
+            ref path,
+            ref session_name,
+            tmux_socket_name: None,
+        } if path == "/work/stale" && session_name == "stale"
     ));
 }
 

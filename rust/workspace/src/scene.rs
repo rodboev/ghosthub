@@ -1286,7 +1286,8 @@ pub(crate) fn capture_attach_request(
                             .sessions()
                             .iter()
                             .find(|session| {
-                                workspace.tmux_socket_name().is_none()
+                                workspace.session_available()
+                                    && workspace.tmux_socket_name().is_none()
                                     && session.name() == workspace.session_name()
                             })
                             .map_or_else(
