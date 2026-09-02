@@ -932,7 +932,7 @@ fn killed_tmux_cleanup_matches_worktree_presentations_by_authoritative_name() {
 
 #[cfg(windows)]
 #[test]
-fn default_kwt_navigation_reuses_the_equivalent_discovered_tmux_identity() {
+fn default_worktree_navigation_reuses_the_equivalent_discovered_tmux_identity() {
     let identity = session::SessionIdentity::new(100, "$1", 200);
     let snapshot = HostSnapshot::test_fixture(
         "Ubuntu",
@@ -958,19 +958,6 @@ fn default_kwt_navigation_reuses_the_equivalent_discovered_tmux_identity() {
     let key = kwt_tmux_presentation_key(&worktree, &snapshot)
         .expect("the current tmux session supplies a stable presentation key");
     assert_eq!(key, direct.presentation_key());
-
-    let mut directory = direct.clone();
-    directory.target = AttachTarget::DirectoryWorkspace {
-        path: "/work/scratch".to_owned(),
-        session_name: "project-topic".to_owned(),
-        tmux_socket_name: None,
-    };
-    let equivalent = kwt_tmux_presentation_key(&directory, &snapshot)
-        .expect("the directory workspace resolves to its discovered tmux identity");
-    let (key, request) = choose_navigation_target(None, Some(equivalent), Ok(directory))
-        .expect("the existing tmux presentation remains reusable");
-    assert_eq!(key, direct.presentation_key());
-    assert!(request.is_none());
 }
 
 #[cfg(windows)]
@@ -6089,6 +6076,12 @@ fn worktree_open_uses_durable_kwt_identity_even_without_a_live_tmux_session() {
         ),
     )
     .expect("a stale default-server directory workspace opens through KWT");
+    let equivalent = kwt_tmux_presentation_key(&stale, &snapshot);
+    assert!(equivalent.is_none());
+    let (key, request) = choose_navigation_target(None, equivalent, Ok(stale.clone()))
+        .expect("stale directory navigation remains available through KWT");
+    assert_eq!(key, stale.presentation_key());
+    assert!(request.is_some());
     assert!(matches!(
         stale.target,
         AttachTarget::DirectoryWorkspace {

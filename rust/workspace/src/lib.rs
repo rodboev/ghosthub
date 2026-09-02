@@ -2692,11 +2692,6 @@ fn kwt_tmux_presentation_key(
             session_name,
             tmux_socket_name: None,
             ..
-        }
-        | AttachTarget::DirectoryWorkspace {
-            session_name,
-            tmux_socket_name: None,
-            ..
         } => snapshot
             .sessions()
             .iter()
