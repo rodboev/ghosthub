@@ -2774,7 +2774,10 @@ extension WorkspaceTmuxDiscoveryTests {
             nativeTmuxPaneSplitter: WorkspaceTmuxTestSupport
                 .previewPaneSplitter(identity: endpointIdentity),
             remoteTmuxPathProvider: { _, _ in
-                successfulTmuxResolution("/usr/bin/tmux")
+                successfulTmuxResolution(
+                    "/usr/bin/tmux",
+                    version: "tmux 3.3"
+                )
             },
             presentationSSHConnectionProvider: { _, _ in
                 testKwtSSHAttachment(arguments: leaseArguments)

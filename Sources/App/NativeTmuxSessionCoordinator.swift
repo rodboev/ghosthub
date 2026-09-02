@@ -97,6 +97,7 @@ private struct NativeTmuxAttachment {
     var clientTTYDirectory: String?
     var ignoresClientSize: Bool
     var previewGridSize: TmuxGridSize?
+    var supportsClientIdentity: Bool
     var supportsPaneSplitting: Bool
     var remoteExitStatusURL: URL?
 }
@@ -440,6 +441,8 @@ final class NativeTmuxSessionCoordinator {
                     ? false : ignoresClientSize,
                 previewGridSize: enablesInteractiveSizing
                     ? nil : previewGridSize,
+                supportsClientIdentity: TmuxPaneSplitter
+                    .supportsClientIdentity(host: host),
                 supportsPaneSplitting: TmuxPaneSplitter
                     .supportsPaneSplitting(
                         version: resolved.version,
@@ -1098,7 +1101,7 @@ final class NativeTmuxSessionCoordinator {
               paneSplitClients[handle.id] == nil,
               paneSplitClientBindings[handle.id] == nil
         else { return }
-        guard attachments[handle.id]?.supportsPaneSplitting == true else {
+        guard attachments[handle.id]?.supportsClientIdentity == true else {
             if previewIdentityRetryHandles.remove(handle.id) != nil {
                 unavailablePreviewIdentityHandles.insert(handle.id)
                 onAttachedSessionIdentityUnavailable?(handle)
@@ -1303,7 +1306,7 @@ final class NativeTmuxSessionCoordinator {
         _ handle: BorrowedTmuxSessionHandle
     ) async -> TmuxSessionIdentity? {
         guard let attachment = attachments[handle.id],
-              attachment.supportsPaneSplitting,
+              attachment.supportsClientIdentity,
               launchedHandles.contains(handle.id),
               paneSplitClients[handle.id] != nil
         else { return nil }
