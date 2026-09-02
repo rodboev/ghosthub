@@ -326,6 +326,37 @@ struct WorkspaceWindowStateTests {
         ) == state)
     }
 
+    @Test("legacy KWT descriptors default to direct attachment")
+    func legacyKwtDescriptorDefaultsToDirectAttachment() throws {
+        let fixture = RestorationFixture.local(
+            sessionName: "editor",
+            socketName: "kwt-pr-0123456789abcdef",
+            tmuxAttachMode: .protected
+        )
+        let state = WorkspaceWindowState.capture(
+            windowID: UUID(),
+            selection: fixture.selection,
+            activeTmux: fixture.tmuxSelection,
+            snapshot: fixture.snapshot
+        )
+        let encoded = try JSONEncoder().encode(state)
+        var object = try #require(
+            JSONSerialization.jsonObject(with: encoded)
+                as? [String: Any]
+        )
+        var tmux = try #require(object["tmux"] as? [String: Any])
+        tmux.removeValue(forKey: "tmuxAttachMode")
+        object["tmux"] = tmux
+
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try JSONDecoder().decode(
+            WorkspaceWindowState.self,
+            from: legacy
+        )
+
+        #expect(decoded.tmux?.tmuxAttachMode == .direct)
+    }
+
     @Test("Herdr descriptor round-trips through scene state")
     func herdrDescriptorRoundTrips() throws {
         let state = WorkspaceWindowState(
@@ -737,6 +768,7 @@ struct WorkspaceWindowStateTests {
         )
         #expect(state.tmux?.sessionName == "kwt-ghosthub-main")
         #expect(state.tmux?.socketName == "kwt-pr-0123456789abcdef")
+        #expect(state.tmux?.tmuxAttachMode == .protected)
         #expect(
             state.tmux?.owner == .worktree(
                 generation: RestorationFixture.worktreeGeneration
@@ -1194,6 +1226,28 @@ struct WorkspaceWindowStateTests {
         }
         #expect(selection.socketName == "kwt")
         #expect(selection.tmuxAttachMode == .direct)
+    }
+
+    @Test("restoration rejects a changed tmux attachment mode")
+    func changedTmuxAttachmentModeStaysPending() {
+        let fixture = RestorationFixture.local(
+            sessionName: "editor",
+            socketName: "kwt-pr-0123456789abcdef",
+            tmuxAttachMode: .direct
+        )
+        let state = WorkspaceWindowState.capture(
+            windowID: UUID(),
+            selection: fixture.selection,
+            activeTmux: fixture.tmuxSelection,
+            snapshot: fixture.snapshot
+        )
+        var changed = fixture.snapshot
+        changed.worktrees[0].tmuxAttachMode = .protected
+
+        #expect(
+            WorkspaceWindowRestorationResolver.resolve(state, in: changed)
+                == .pending(selection: fixture.selection)
+        )
     }
 
     @Test(

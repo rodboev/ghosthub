@@ -53,7 +53,69 @@ struct WorkspaceTmuxDescriptor: Codable, Hashable, Sendable {
     var hostKey: String
     var sessionName: String
     var socketName: String?
+    var tmuxAttachMode: TmuxAttachMode?
     var owner: WorkspaceTmuxOwnerDescriptor
+
+    init(
+        hostKey: String,
+        sessionName: String,
+        socketName: String?,
+        tmuxAttachMode: TmuxAttachMode? = nil,
+        owner: WorkspaceTmuxOwnerDescriptor
+    ) {
+        self.hostKey = hostKey
+        self.sessionName = sessionName
+        self.socketName = socketName
+        self.tmuxAttachMode = Self.persistedAttachMode(
+            tmuxAttachMode,
+            owner: owner
+        )
+        self.owner = owner
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case hostKey
+        case sessionName
+        case socketName
+        case tmuxAttachMode
+        case owner
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hostKey = try container.decode(String.self, forKey: .hostKey)
+        sessionName = try container.decode(String.self, forKey: .sessionName)
+        socketName = try container.decodeIfPresent(
+            String.self,
+            forKey: .socketName
+        )
+        owner = try container.decode(
+            WorkspaceTmuxOwnerDescriptor.self,
+            forKey: .owner
+        )
+        tmuxAttachMode = Self.persistedAttachMode(
+            try container.decodeIfPresent(
+                TmuxAttachMode.self,
+                forKey: .tmuxAttachMode
+            ),
+            owner: owner
+        )
+    }
+
+    private static func persistedAttachMode(
+        _ mode: TmuxAttachMode?,
+        owner: WorkspaceTmuxOwnerDescriptor
+    ) -> TmuxAttachMode? {
+        if let mode {
+            return mode
+        }
+        return switch owner {
+        case .unbound:
+            nil
+        case .worktree, .directoryWorkspace:
+            .direct
+        }
+    }
 }
 
 struct WorkspaceHerdrDescriptor: Codable, Hashable, Sendable {
@@ -189,6 +251,7 @@ struct WorkspaceWindowState: Codable, Hashable, Sendable {
                 hostKey: activeHost.configKey,
                 sessionName: active.name,
                 socketName: active.socketName,
+                tmuxAttachMode: active.tmuxAttachMode,
                 owner: owner
             )
         }
@@ -307,6 +370,7 @@ enum ProjectWorktreeWindowPlan {
                     hostKey: host.configKey,
                     sessionName: sessionName,
                     socketName: worktree.tmuxSocketName,
+                    tmuxAttachMode: worktree.tmuxAttachMode,
                     owner: .worktree(generation: generation)
                 )
             )
@@ -434,7 +498,8 @@ enum WorkspaceWindowRestorationResolver {
             case .unbound:
                 guard navigation.worktreeGeneration == nil,
                       navigation.directoryWorkspacePath == nil,
-                      tmux.socketName == nil
+                      tmux.socketName == nil,
+                      tmux.tmuxAttachMode == nil
                 else { return .invalid }
             case let .worktree(generation):
                 guard WorktreeGeneration.canonical(generation) != nil,
@@ -567,7 +632,8 @@ enum WorkspaceWindowRestorationResolver {
         }
         if let owner,
            owner.tmuxSessionName != tmux.sessionName
-           || owner.tmuxSocketName != tmux.socketName {
+           || owner.tmuxSocketName != tmux.socketName
+           || owner.tmuxAttachMode != tmux.tmuxAttachMode {
             return .pending(selection: selection)
         }
         let directoryOwner: DirectoryWorkspaceSummary?
@@ -578,7 +644,8 @@ enum WorkspaceWindowRestorationResolver {
                     && $0.path == path
             }
             guard directoryOwner?.tmuxSessionName == tmux.sessionName,
-                  directoryOwner?.tmuxSocketName == tmux.socketName
+                  directoryOwner?.tmuxSocketName == tmux.socketName,
+                  directoryOwner?.tmuxAttachMode == tmux.tmuxAttachMode
             else {
                 return .pending(selection: selection)
             }
@@ -593,8 +660,7 @@ enum WorkspaceWindowRestorationResolver {
             workspacePath: owner?.path ?? directoryOwner?.path,
             worktreeGeneration: worktreeGeneration,
             socketName: tmux.socketName,
-            tmuxAttachMode: owner?.tmuxAttachMode
-                ?? directoryOwner?.tmuxAttachMode
+            tmuxAttachMode: tmux.tmuxAttachMode
         )
 
         if launchIntent == .openWorktree {

@@ -348,6 +348,7 @@ private struct ExactTmuxRestorationHarness {
                 hostKey: environment.host.configKey,
                 sessionName: "pr-42",
                 socketName: socketName,
+                tmuxAttachMode: attachMode,
                 owner: .worktree(
                     generation: restorationWorktreeGeneration
                 )
@@ -1971,6 +1972,7 @@ struct WorkspaceRestorationTests {
                 hostKey: environment.host.configKey,
                 sessionName: "pr-42",
                 socketName: "kwt-pr-0123456789abcdef",
+                tmuxAttachMode: .protected,
                 owner: .worktree(
                     generation: restorationWorktreeGeneration
                 )
@@ -2036,6 +2038,7 @@ struct WorkspaceRestorationTests {
                 hostKey: environment.host.configKey,
                 sessionName: "pr-42",
                 socketName: "kwt-pr-0123456789abcdef",
+                tmuxAttachMode: .protected,
                 owner: .worktree(
                     generation: restorationWorktreeGeneration
                 )
@@ -2092,6 +2095,7 @@ struct WorkspaceRestorationTests {
                 hostKey: environment.host.configKey,
                 sessionName: "pr-42",
                 socketName: "kwt-pr-0123456789abcdef",
+                tmuxAttachMode: .protected,
                 owner: .worktree(
                     generation: restorationWorktreeGeneration
                 )
@@ -2136,6 +2140,7 @@ struct WorkspaceRestorationTests {
                 hostKey: environment.host.configKey,
                 sessionName: "pr-42",
                 socketName: "kwt-pr-0123456789abcdef",
+                tmuxAttachMode: .protected,
                 owner: .worktree(
                     generation: restorationWorktreeGeneration
                 )
